@@ -19,19 +19,19 @@ path = "src/main.rs"
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-xcap = "0.9.8"
+xcap = "0.9.11"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
-dirs = "6.0.0"
+serde_json = "1.0.154"
+dirs = "7.0.0"
 tiny_http = "0.12"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 parking_lot = "0.13.0"
 time = { version = "0.3.55", features = ["formatting", "local-offset", "macros"] }
-ureq = { version = "3.4.0", default-features = false, features = ["rustls", "gzip", "json"] }
-webbrowser = { version = "1.2.4", features = ["hardened"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip", "json"] }
+webbrowser = { version = "1.2.8", features = ["hardened"] }
 semver = "1.0.28"
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
-sha2 = "0.11.0"
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "common-controls-v6"] }
+sha2 = "0.11.3"
 
 [build-dependencies]
 ico = "0.6.0"
