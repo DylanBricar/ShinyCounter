@@ -24,3 +24,12 @@ test_http.ps1
 # Temporary screenshot output (assets/screenshot.png is committed; this is for
 # scratch captures at the repo root only).
 /screenshot.png
+
+# Coverage, caches and local agent/IDE files
+/coverage/
+*.profraw
+*.profdata
+lcov.info
+*.orig
+*.old
+.claude/settings.local.json
