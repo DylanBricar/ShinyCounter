@@ -22,10 +22,6 @@ pub fn config_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("config.json"))
 }
 
-pub fn load() -> Config {
-    load_with_warning().config
-}
-
 pub fn load_with_warning() -> LoadOutcome {
     match config_path() {
         Ok(path) => load_or_default_from_path(&path),
