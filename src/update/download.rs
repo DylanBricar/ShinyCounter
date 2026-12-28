@@ -9,6 +9,8 @@ pub(super) const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
 pub(super) const RELEASE_DOWNLOAD_PREFIX: &str =
     "https://github.com/DylanBricar/ShinyCounter/releases/download/";
 
+const RELEASE_PAGE_PREFIX: &str = "https://github.com/DylanBricar/ShinyCounter/releases/";
+
 pub(super) fn download_asset(info: &UpdateInfo, on_progress: impl Fn(u8)) -> Result<PathBuf> {
     let asset = info
         .asset
@@ -29,6 +31,7 @@ pub(super) fn download_asset(info: &UpdateInfo, on_progress: impl Fn(u8)) -> Res
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(180)))
         .user_agent(USER_AGENT)
+        .https_only(true)
         .build()
         .into();
     let mut response = agent
@@ -143,7 +146,15 @@ pub(super) fn validate_asset(asset: &UpdateAsset) -> Result<()> {
 }
 
 pub(super) fn is_trusted_asset_url(url: &str) -> bool {
-    url.starts_with(RELEASE_DOWNLOAD_PREFIX)
+    has_clean_prefix(url, RELEASE_DOWNLOAD_PREFIX)
+}
+
+pub(super) fn is_trusted_release_url(url: &str) -> bool {
+    has_clean_prefix(url, RELEASE_PAGE_PREFIX)
+}
+
+fn has_clean_prefix(url: &str, prefix: &str) -> bool {
+    url.starts_with(prefix)
         && !url
             .chars()
             .any(|c| c.is_ascii_control() || c.is_whitespace())
@@ -153,7 +164,7 @@ pub(super) fn parse_sha256_digest(digest: &str) -> Result<[u8; 32]> {
     let hex = digest
         .strip_prefix("sha256:")
         .ok_or_else(|| anyhow!("release asset has no SHA-256 digest"))?;
-    if hex.len() != 64 {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("release asset has a malformed SHA-256 digest");
     }
     let mut bytes = [0_u8; 32];

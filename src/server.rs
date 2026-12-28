@@ -297,9 +297,7 @@ fn host_value_is_local(value: &str) -> bool {
     })
 }
 
-// Pure HTML + JS, zero CSS.  Uses long-polling via /poll for low-latency
-// updates; falls back to setInterval+fetch('/count.txt') on error so existing
-// OBS setups never break.
+// Both pages long-poll /poll and retry every second while the app is closed.
 const OVERLAY_HTML_PLAIN: &str = include_str!("server/overlay_plain.html");
 
 const OVERLAY_HTML_STYLED: &str = include_str!("server/overlay_styled.html");
@@ -314,6 +312,7 @@ fn decorate_response<R: std::io::Read>(
             b"Cache-Control".as_slice(),
             b"no-store, no-cache, must-revalidate".as_slice(),
         ),
+        (b"X-Content-Type-Options".as_slice(), b"nosniff".as_slice()),
     ] {
         if let Ok(header) = Header::from_bytes(name, value) {
             response.add_header(header);
