@@ -15,8 +15,8 @@ On every PR, push to `main`, manual dispatch and weekly (Monday) schedule:
 
 - Matrix Ubuntu 24.04, Windows, macOS with Rust 1.98.0: strict Clippy and tests.
 - Linux only: `cargo fmt --check`, tests under `cargo llvm-cov` with a 30 %
-  line floor, and the RustSec audit (`rustsec/audit-check`, which needs
-  `checks: write` to publish its result; keep `contents: read`).
+  line floor, and the RustSec audit (`cargo audit`, installed prebuilt; it
+  needs no write permission, so scheduled runs cannot fail on reporting).
 - `msrv` job: `cargo check` with Rust 1.95.0.
 
 Distinguish local results from the CI run of the exact pushed SHA before

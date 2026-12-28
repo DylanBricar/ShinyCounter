@@ -19,9 +19,6 @@ concurrency:
 jobs:
   check:
     name: check (${{ matrix.os }})
-    permissions:
-      contents: read
-      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +31,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust 1.98.0
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.0
           components: rustfmt, clippy
@@ -76,11 +73,11 @@ jobs:
             clang \
             pkg-config
 
-      - name: Install cargo-llvm-cov
+      - name: Install cargo-llvm-cov and cargo-audit
         if: runner.os == 'Linux'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov,cargo-audit
 
       - name: cargo fmt
         if: runner.os == 'Linux'
@@ -99,9 +96,7 @@ jobs:
 
       - name: RustSec audit
         if: runner.os == 'Linux'
-        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo audit
 
   msrv:
     name: minimum Rust 1.95.0
@@ -113,7 +108,7 @@ jobs:
           persist-credentials: false
 
       - name: Install minimum Rust toolchain
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.95.0
 
