@@ -107,11 +107,11 @@ Une configuration JSON, écrite de manière atomique :
 | Linux   | `$XDG_CONFIG_HOME/ShinyCounter/config.json` (ou `~/.config/...`)     |
 
 Le fichier contient tes préréglages, l'historique des sessions et le journal.
-Tu peux le sauvegarder, le déplacer entre machines, ou le supprimer (application
-fermée) pour repartir à zéro.
+Tu peux le sauvegarder ou le déplacer entre machines. Pour repartir à zéro,
+ferme l'application puis supprime `config.json` et `config.previous.json`.
 
 À côté, l'application garde `config.previous.json` (copie du dernier démarrage
-réussi, reprise si le fichier principal est abîmé), `instance.lock` (une seule
+réussi, reprise si le fichier principal est abîmé ou absent), `instance.lock` (une seule
 fenêtre à la fois) et, en cas de fichier abîmé, sa copie
 `config.json.invalid-<date>.bak`. La sortie fichier écrit seulement là où tu
 l'as choisi.
@@ -205,11 +205,12 @@ A JSON config file, written atomically:
 | macOS   | `~/Library/Application Support/ShinyCounter/config.json`              |
 | Linux   | `$XDG_CONFIG_HOME/ShinyCounter/config.json` (or `~/.config/...`)      |
 
-Holds your presets, session history and journal. Copy it between machines, back
-it up, or delete it (with the app closed) to start fresh.
+Holds your presets, session history and journal. Copy it between machines or
+back it up. To start fresh, close the app, then delete both `config.json` and
+`config.previous.json`.
 
 Next to it, the app keeps `config.previous.json` (copy of the last successful
-launch, restored if the main file is damaged), `instance.lock` (one window at a
+launch, restored if the main file is damaged or missing), `instance.lock` (one window at a
 time) and, for a damaged file, its copy `config.json.invalid-<date>.bak`. File
 output only writes where you chose.
 

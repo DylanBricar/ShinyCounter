@@ -14,6 +14,8 @@ const INSTANCE_WAIT: Duration = Duration::from_secs(3);
 pub enum LoadWarning {
     /// The config was unreadable as JSON; the copy of the last good launch is used.
     RestoredPrevious { damaged_copy: PathBuf },
+    /// The config is gone; the copy of the last good launch is used.
+    RestoredMissing,
     /// The config was unreadable as JSON and no earlier copy was usable.
     StartedEmpty { damaged_copy: PathBuf },
     /// The existing file could not be read or set aside. Saving is off so it is
@@ -67,13 +69,7 @@ pub fn saved_language() -> Lang {
 fn load_from_path(path: PathBuf) -> LoadOutcome {
     let raw = match std::fs::read(&path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            return LoadOutcome {
-                config: Config::default(),
-                warning: None,
-                save_path: Some(path),
-            }
-        }
+        Err(e) if e.kind() == ErrorKind::NotFound => return load_without_config(path),
         Err(e) => return LoadOutcome::saving_disabled(format!("{}: {e}", path.display())),
     };
     if let Ok(config) = parse_config(&raw) {
@@ -99,6 +95,38 @@ fn load_from_path(path: PathBuf) -> LoadOutcome {
             Config::default(),
             LoadWarning::StartedEmpty { damaged_copy },
         ),
+    };
+    LoadOutcome {
+        config,
+        warning: Some(warning),
+        save_path: Some(path),
+    }
+}
+
+/// A first launch has neither file. With only the earlier copy left, the config
+/// was lost, and the next launch would replace that copy.
+fn load_without_config(path: PathBuf) -> LoadOutcome {
+    let previous = previous_path(&path);
+    let raw = match std::fs::read(&previous) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return LoadOutcome {
+                config: Config::default(),
+                warning: None,
+                save_path: Some(path),
+            }
+        }
+        Err(e) => return LoadOutcome::saving_disabled(format!("{}: {e}", previous.display())),
+    };
+    let (config, warning) = match parse_config(&raw) {
+        Ok(config) => (config, LoadWarning::RestoredMissing),
+        Err(_) => match set_aside(&previous, &raw) {
+            Ok(damaged_copy) => (
+                Config::default(),
+                LoadWarning::StartedEmpty { damaged_copy },
+            ),
+            Err(e) => return LoadOutcome::saving_disabled(format!("{e:#}")),
+        },
     };
     LoadOutcome {
         config,

@@ -39,6 +39,7 @@ impl ShinyApp {
             LoadWarning::RestoredPrevious { damaged_copy } => {
                 format!("{} {}", self.s().config_restored, damaged_copy.display())
             }
+            LoadWarning::RestoredMissing => self.s().config_missing.into(),
             LoadWarning::StartedEmpty { damaged_copy } => {
                 format!("{} {}", self.s().config_reset, damaged_copy.display())
             }

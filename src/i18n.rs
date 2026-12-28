@@ -174,6 +174,7 @@ pub struct Strings {
     pub capture_resumed: &'static str,
     pub already_running: &'static str,
     pub config_restored: &'static str,
+    pub config_missing: &'static str,
     pub config_reset: &'static str,
     pub saving_disabled: &'static str,
     pub open_failed: &'static str,

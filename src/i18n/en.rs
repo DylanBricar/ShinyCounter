@@ -162,6 +162,7 @@ pub(super) const EN: Strings = Strings {
     capture_resumed: "Capture is back.",
     already_running: "Shiny Counter is already open. Only one window can run at a time, so your counter is never overwritten.",
     config_restored: "The save file was damaged: the data from the last successful launch was restored. Check your counter. The damaged file is kept here:",
+    config_missing: "The save file was missing: the data from the last successful launch was restored. Check your counter.",
     config_reset: "The save file was damaged and no copy was usable: the counter starts from zero. The damaged file is kept here:",
     saving_disabled: "Your data could not be read: nothing will be saved during this session, so it is not overwritten. Close Shiny Counter, fix the problem, then start it again.",
     open_failed: "Could not open",

@@ -162,6 +162,7 @@ pub(super) const FR: Strings = Strings {
     capture_resumed: "Capture rétablie.",
     already_running: "Shiny Counter est déjà ouvert. Une seule fenêtre peut tourner à la fois, pour ne pas écraser ton compteur.",
     config_restored: "Le fichier de sauvegarde était abîmé : les données du dernier démarrage réussi ont été reprises. Vérifie ton compteur. Fichier abîmé conservé ici :",
+    config_missing: "Le fichier de sauvegarde avait disparu : les données du dernier démarrage réussi ont été reprises. Vérifie ton compteur.",
     config_reset: "Le fichier de sauvegarde était abîmé et aucune copie n'était utilisable : le compteur repart de zéro. Fichier abîmé conservé ici :",
     saving_disabled: "Impossible de lire tes données : rien ne sera enregistré pendant cette session, pour ne pas les écraser. Ferme Shiny Counter, corrige le problème, puis relance-le.",
     open_failed: "Ouverture impossible",
