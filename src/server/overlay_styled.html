@@ -28,8 +28,6 @@
 <script>
   // Long-poll loop: GET /poll?since=<version>.  Server blocks until the
   // count changes (up to 25 s), then returns "<version>:<count>".
-  // Falls back to setInterval(fetch('/count.txt'), 1000) on any error so
-  // existing OBS setups with custom CSS overlays never break.
   (function () {
     const el = document.getElementById('count');
     let version = 0;
@@ -46,17 +44,9 @@
         }
         poll();
       } catch (_) {
-        fallback();
+        // The app is closed or restarting: keep trying until it answers.
+        setTimeout(poll, 1000);
       }
-    }
-
-    function fallback() {
-      setInterval(async function () {
-        try {
-          const r = await fetch('/count.txt', { cache: 'no-store' });
-          if (r.ok) el.textContent = (await r.text()).trim();
-        } catch (_) {}
-      }, 1000);
     }
 
     poll();

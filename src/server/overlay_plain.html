@@ -24,18 +24,9 @@
         }
         poll(); // immediately start the next long-poll
       } catch (_) {
-        // Network blip - fall back to 1 s polling via /count.txt
-        fallback();
+        // The app is closed or restarting: keep trying until it answers.
+        setTimeout(poll, 1000);
       }
-    }
-
-    function fallback() {
-      setInterval(async function () {
-        try {
-          const r = await fetch('/count.txt', { cache: 'no-store' });
-          if (r.ok) el.textContent = (await r.text()).trim();
-        } catch (_) {}
-      }, 1000);
     }
 
     poll();

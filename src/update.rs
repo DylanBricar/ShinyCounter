@@ -4,7 +4,7 @@
 
 mod download;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use download::{download_asset, is_trusted_asset_url, parse_sha256_digest, MAX_ASSET_BYTES};
+use download::{
+    download_asset, is_trusted_asset_url, is_trusted_release_url, parse_sha256_digest,
+    MAX_ASSET_BYTES,
+};
 
 const REPO_OWNER: &str = "DylanBricar";
 const REPO_NAME: &str = "ShinyCounter";
@@ -148,11 +151,12 @@ fn decide(latest: ReleaseDto) -> UpdateStatus {
         (Some(c), Some(n)) if n > c => {
             let asset = pick_platform_asset(&latest.assets);
             UpdateStatus::Available(UpdateInfo {
-                latest_version: tag,
                 release_url: latest.html_url,
                 release_name: latest
                     .name
-                    .unwrap_or_else(|| format!("v{}", latest.tag_name)),
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| format!("v{tag}")),
+                latest_version: tag,
                 published_at: latest.published_at.unwrap_or_default(),
                 current_version: current,
                 asset,
@@ -231,6 +235,7 @@ fn fetch_latest() -> Result<ReleaseDto> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
         .user_agent(USER_AGENT)
+        .https_only(true)
         .build()
         .into();
     let mut response = agent
@@ -284,8 +289,11 @@ pub fn open_path(path: &Path) -> Result<()> {
 }
 
 /// Open the release page in the system's default browser.
-pub fn open_release_page(info: &UpdateInfo) {
-    let _ = webbrowser::open(&info.release_url);
+pub fn open_release_page(info: &UpdateInfo) -> Result<()> {
+    if !is_trusted_release_url(&info.release_url) {
+        bail!("refusing a release page outside the official GitHub repository");
+    }
+    Ok(webbrowser::open(&info.release_url)?)
 }
 
 /// Snooze duration applied when the user clicks "Later".

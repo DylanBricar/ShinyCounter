@@ -209,3 +209,26 @@ fn verify_sha256(bytes: &[u8], digest: &str) -> Result<()> {
         &|_| {},
     )
 }
+
+#[test]
+fn a_digest_with_multibyte_or_signed_text_is_an_error_not_a_crash() {
+    let multibyte = format!("sha256:a{}{}", "é", "0".repeat(61));
+    let signed = format!("sha256:{}", "+1".repeat(32));
+    assert!(parse_sha256_digest(&multibyte).is_err());
+    assert!(parse_sha256_digest(&signed).is_err());
+}
+
+#[test]
+fn only_the_official_release_page_can_be_opened() {
+    use super::download::is_trusted_release_url;
+    assert!(is_trusted_release_url(
+        "https://github.com/DylanBricar/ShinyCounter/releases/tag/v1.0.0"
+    ));
+    for url in [
+        "https://example.com/DylanBricar/ShinyCounter/releases/tag/v1",
+        "file:///Applications",
+        "https://github.com/DylanBricar/ShinyCounter/releases/ x",
+    ] {
+        assert!(!is_trusted_release_url(url), "{url}");
+    }
+}
