@@ -34,17 +34,29 @@ fn test_worker(groups: Vec<GroupConfig>, counts: &[u32]) -> CaptureWorker {
 }
 
 #[test]
-fn manual_count_change_discards_a_stale_increment_event() {
-    let mut runtime = RuntimeState::new(&seeds(&[5]));
-    runtime.events.push(SampleEvent::Incremented {
+fn a_manual_count_change_builds_on_an_encounter_not_read_yet() {
+    let group = GroupConfig {
+        pickers: Vec::new(),
+    };
+    let worker = test_worker(vec![group], &[6]);
+    let encounter = SampleEvent::Incremented {
         group_idx: 0,
         new_count: 6,
-    });
+    };
+    worker.shared.runtime.lock().events.push(encounter);
 
-    runtime.set_count(0, 10);
+    let (events, count) = worker.edit_count(0, |count| count + 1);
 
-    assert_eq!(runtime.counts, vec![10]);
-    assert!(runtime.events.is_empty());
+    assert_eq!(count, Some(7));
+    assert!(matches!(
+        events.as_slice(),
+        [SampleEvent::Incremented {
+            group_idx: 0,
+            new_count: 6
+        }]
+    ));
+    assert_eq!(worker.shared.runtime.lock().counts, vec![7]);
+    assert!(worker.drain_events().is_empty());
 }
 
 #[test]
@@ -123,7 +135,7 @@ fn stale_sample_cannot_overwrite_a_manual_count() {
     };
     let worker = test_worker(vec![group.clone()], &[5]);
     let stale_revision = worker.shared.config.lock().revision;
-    worker.set_count(0, 10);
+    worker.edit_count(0, |_| 10);
 
     let committed = commit_samples(
         &worker.shared,

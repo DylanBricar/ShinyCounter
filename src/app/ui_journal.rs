@@ -120,6 +120,7 @@ impl ShinyApp {
     /// to the journal first, which makes a misclick reversible.
     pub(super) fn restore_count(&mut self, entry: usize) {
         let wanted = self.config.log[entry].count_at_event;
+        self.apply_pending_events();
         let total = self.active().total_count();
         if wanted != total {
             self.add_log(self.s().restore_note.into());
