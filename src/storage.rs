@@ -1,3 +1,4 @@
+use crate::i18n::Lang;
 use crate::types::Config;
 use anyhow::{Context, Result};
 use std::fs::{File, TryLockError};
@@ -52,6 +53,15 @@ pub fn load() -> LoadOutcome {
         Ok(dir) => load_from_path(dir.join("config.json")),
         Err(e) => LoadOutcome::saving_disabled(format!("{e:#}")),
     }
+}
+
+/// Read only: another instance owns the files.
+pub fn saved_language() -> Lang {
+    config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read(dir.join("config.json")).ok())
+        .and_then(|raw| parse_config(&raw).ok())
+        .map_or_else(Lang::default, |config| config.language)
 }
 
 fn load_from_path(path: PathBuf) -> LoadOutcome {

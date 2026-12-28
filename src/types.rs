@@ -308,7 +308,7 @@ pub struct Config {
     pub server_port: u16,
     pub server_enabled: bool,
     /// Whether the / endpoint returns a styled HTML page (true, default)
-    /// or just the raw count as plain text (false).
+    /// or the same page without styling (false).
     #[serde(default = "default_true")]
     pub server_styled: bool,
     pub log: Vec<LogEntry>,

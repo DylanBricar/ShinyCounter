@@ -14,11 +14,11 @@ use shiny_counter::storage::{self, InstanceLock};
 fn main() -> eframe::Result<()> {
     // Held until the process ends.
     let instance_lock = storage::lock_instance();
-    let loaded = storage::load();
     if matches!(instance_lock, InstanceLock::AlreadyRunning) {
-        app::show_error_dialog(i18n::strings(loaded.config.language).already_running);
+        app::show_error_dialog(i18n::strings(storage::saved_language()).already_running);
         return Ok(());
     }
+    let loaded = storage::load();
 
     let icon_size = icon::size();
     let icon_data = egui::IconData {
