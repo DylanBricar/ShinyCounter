@@ -11,7 +11,7 @@ pub(super) const EN: Strings = Strings {
     settings: "Settings",
     hide_settings: "Hide",
     source: "Source",
-    refresh: "Refresh",
+    refresh: "Refresh sources",
     language: "Language",
     encounters: "ENCOUNTERS",
     armed: "ARMED",

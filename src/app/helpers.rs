@@ -4,7 +4,7 @@ use shiny_counter::i18n::{Lang, Strings};
 use shiny_counter::storage::replace_file;
 use shiny_counter::types::Color;
 use std::time::{SystemTime, UNIX_EPOCH};
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 pub(super) fn color_swatch(ui: &mut egui::Ui, c: Color, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
@@ -59,8 +59,10 @@ pub(super) fn format_datetime(dt: OffsetDateTime, lang: Lang) -> String {
     }
 }
 
+/// Local date and time, like the encounter timestamps shown next to it.
 pub(super) fn datetime_from_epoch(epoch_secs: i64) -> OffsetDateTime {
-    OffsetDateTime::from_unix_timestamp(epoch_secs).unwrap_or_else(|_| OffsetDateTime::now_utc())
+    let utc = OffsetDateTime::from_unix_timestamp(epoch_secs).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    UtcOffset::local_offset_at(utc).map_or(utc, |offset| utc.to_offset(offset))
 }
 
 /// Write `text` to a sibling temporary file, then swap it in, so a program
@@ -137,4 +139,19 @@ pub(crate) fn show_error_dialog(message: &str) {
         .set_title("Shiny Counter")
         .set_description(message)
         .show();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_times_use_the_same_time_zone_as_encounters() {
+        let now = OffsetDateTime::now_local().unwrap();
+        let shown = datetime_from_epoch(now.unix_timestamp());
+        assert_eq!(
+            format_datetime(shown, Lang::Fr),
+            format_datetime(now, Lang::Fr)
+        );
+    }
 }

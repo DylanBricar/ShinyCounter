@@ -218,15 +218,15 @@ fn the_output_file_is_written_once_a_path_is_chosen() {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// Names of the interactive elements a screen reader is given.
-fn accessible_buttons(app: &mut ShinyApp) -> Vec<Option<String>> {
+/// What a screen reader is given for a window of this height.
+fn accessible_nodes(app: &mut ShinyApp, height: f32) -> Vec<egui::accesskit::Node> {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut frame = || {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1180.0, 4000.0),
+                egui::vec2(1180.0, height),
             )),
             ..Default::default()
         };
@@ -240,15 +240,21 @@ fn accessible_buttons(app: &mut ShinyApp) -> Vec<Option<String>> {
     };
     // A dialog is only measured on its first frame.
     frame();
-    let mut output = frame();
-    let update = output.platform_output.accesskit_update.take();
-    update
-        .expect("accessibility is on")
-        .nodes
-        .into_iter()
-        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
-        .map(|(_, node)| node.label().map(str::to_string))
-        .collect()
+    let update = frame().platform_output.accesskit_update.take();
+    let nodes = update.expect("accessibility is on").nodes;
+    nodes.into_iter().map(|(_, node)| node).collect()
+}
+
+#[test]
+fn the_status_line_stays_inside_the_smallest_window() {
+    let mut app = app();
+    app.status = "status under test".into();
+    let nodes = accessible_nodes(&mut app, 580.0);
+    let status = nodes
+        .iter()
+        .find(|n| [n.label(), n.value()].contains(&Some("status under test")))
+        .expect("status is rendered");
+    assert!(status.bounds().unwrap().y1 <= 580.0);
 }
 
 #[test]
@@ -263,7 +269,11 @@ fn every_button_has_a_name_a_screen_reader_can_say() {
         app.open_session();
         app.pending_confirm = PendingConfirm::ClearLog;
 
-        let buttons = accessible_buttons(&mut app);
+        let buttons: Vec<Option<String>> = accessible_nodes(&mut app, 4000.0)
+            .iter()
+            .filter(|node| node.role() == egui::accesskit::Role::Button)
+            .map(|node| node.label().map(str::to_string))
+            .collect();
 
         assert!(buttons.len() > 20, "{buttons:?}");
         for name in &buttons {
