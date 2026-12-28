@@ -134,7 +134,7 @@ pub(super) const EN: Strings = Strings {
     info_accent:
         "Preset accent color. Defaults to the OS accent. Override it per preset to spot the current hunt at a glance.",
     info_armed:
-        "ARMED = the next encounter will be counted. LOCKED = the encounter on screen is already counted: the counter waits for the picture to change before counting again.",
+        "ARMED = the next encounter will be counted. LOCKED = the encounter on screen is already counted: the counter waits until every picker sees another color before counting again.",
     info_session:
         "A session opens when you start watching and closes when you stop. Every encounter belongs to the active session.",
     info_pick:

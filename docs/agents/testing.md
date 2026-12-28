@@ -2,6 +2,7 @@
 
 - Unit tests live next to the code (`#[cfg(test)]` modules) for counter,
   storage, server, updater and capture-worker synchronization;
+  `app/tests.rs` covers the window state, dialogs and accessible names;
   `tests/counter_flow.rs` covers counter journeys through the library API.
 - Server tests bind ephemeral local ports (`CounterServer::start(0)`), never a
   fixed port or a non-loopback address.

@@ -134,7 +134,7 @@ pub(super) const FR: Strings = Strings {
     info_accent:
         "Couleur d'accent du préréglage. Par défaut, on prend celle du système d'exploitation. Tu peux la personnaliser par préréglage pour repérer rapidement la chasse active.",
     info_armed:
-        "ARMÉ = la prochaine rencontre sera comptée. VERROUILLÉ = la rencontre à l'écran est déjà comptée : le compteur attend que l'image change avant de compter à nouveau.",
+        "ARMÉ = la prochaine rencontre sera comptée. VERROUILLÉ = la rencontre à l'écran est déjà comptée : le compteur attend que toutes les pipettes voient une autre couleur avant de compter à nouveau.",
     info_session:
         "Une session commence quand tu démarres la surveillance et se termine quand tu l'arrêtes. Chaque rencontre est rattachée à la session en cours.",
     info_pick:

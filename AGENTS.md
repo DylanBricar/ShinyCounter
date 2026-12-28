@@ -1,7 +1,7 @@
 # Shiny Counter
 
 Native cross-platform desktop counter for shiny Pokémon hunts, in Rust 2021
-with eframe/egui (single binary, no browser). It samples 3 to 8 on-screen pixels
+with eframe/egui (single binary, no browser). It samples 1 to 8 on-screen pixels
 and counts an encounter when every picker matches its colour signature. MIT,
 public repository `DylanBricar/ShinyCounter`.
 
@@ -29,7 +29,11 @@ CI pins Rust 1.98.0; `rust-version` (MSRV) is 1.95.
   history and four required checks). If a push is rejected, report it; never
   change protection settings.
 - The counter must never multiply encounters on a still frame: it fires only
-  when all pickers match and re-arms only after all pickers differ.
+  when all pickers match and re-arms only after all pickers differ. The armed
+  state is saved per zone and survives stop, start and restart.
+- Never save over a config that could not be read, and never run two instances on
+  the same config directory. Tests must not touch the real config: build the app
+  with `ShinyApp::with_config`, and run a local binary with `HOME` overridden.
 - The OBS overlay server binds `127.0.0.1` only and rejects non-local `Host`
   headers; keep it loopback-only.
 - The updater accepts only this repository's release assets, enforces the
