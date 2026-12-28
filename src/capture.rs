@@ -143,16 +143,27 @@ where
     let Some(scale) = region_scale(monitor)? else {
         return Ok(None);
     };
-    let (width, height) = (monitor.width()?, monitor.height()?);
+    let size = (monitor.width()?, monitor.height()?);
+    crop_with(points, size, scale, |x, y, w, h| {
+        Ok(monitor.capture_region(x, y, w, h)?)
+    })
+}
+
+/// `None` when the announced size or scale does not match the pickers or the
+/// image received: only the full screenshot can then tell where they are.
+fn crop_with<I>(
+    points: I,
+    (width, height): (u32, u32),
+    scale: u32,
+    capture_region: impl FnOnce(u32, u32, u32, u32) -> Result<RgbaImage>,
+) -> Result<Option<SamplingFrame>>
+where
+    I: IntoIterator<Item = (i32, i32)>,
+{
     let Some((x, y, w, h)) = sampling_bounds(points, width, height, scale) else {
-        // Every picker is outside the monitor: nothing to read.
-        return Ok(Some(SamplingFrame {
-            image: RgbaImage::new(0, 0),
-            origin_x: 0,
-            origin_y: 0,
-        }));
+        return Ok(None);
     };
-    let image = monitor.capture_region(x, y, w, h)?;
+    let image = capture_region(x, y, w, h)?;
     if image.dimensions() != (w * scale, h * scale) {
         return Ok(None);
     }
@@ -268,6 +279,31 @@ mod tests {
             Some((2, 3, 8, 7))
         );
         assert_eq!(sampling_bounds([(20, 0)], 10, 10, 2), None);
+    }
+
+    #[test]
+    fn pickers_outside_the_announced_size_need_the_full_frame() {
+        // Announced as 10x10 at 1x, but the screenshot is really 20x20.
+        let frame = crop_with([(15, 15)], (10, 10), 1, |_, _, _, _| {
+            panic!("no region can hold these pickers")
+        });
+        assert!(frame.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_region_of_unexpected_size_needs_the_full_frame() {
+        let doubled = |_, _, w, h| Ok(RgbaImage::new(w * 2, h * 2));
+        assert!(crop_with([(5, 5), (15, 15)], (10, 10), 1, doubled)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_matching_region_is_used_as_is() {
+        let exact = |_, _, w, h| Ok(RgbaImage::new(w * 2, h * 2));
+        let frame = crop_with([(6, 8)], (10, 10), 2, exact).unwrap().unwrap();
+        assert_eq!((frame.origin_x, frame.origin_y), (6, 8));
+        assert_eq!(frame.color_at(6, 8), Some(Color::new(0, 0, 0)));
     }
 
     #[test]
