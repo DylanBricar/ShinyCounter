@@ -71,6 +71,7 @@ impl ShinyApp {
         let count = self.active().active_group().count;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().button_padding.x = 4.0;
             let size = [(ui.available_width() - 16.0) / 3.0, 36.0];
             let button = |label| egui::Button::new(label).corner_radius(10);
             if ui.add_sized(size, button("-1")).clicked() {

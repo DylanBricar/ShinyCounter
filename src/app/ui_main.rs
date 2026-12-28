@@ -7,6 +7,11 @@ use shiny_counter::types::CaptureSource;
 
 impl ShinyApp {
     pub(super) fn render_idle(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        // Reserved first, so the scrolling content never pushes it off screen.
+        egui::Panel::bottom("status_bar")
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .show(ui, |ui| self.render_status_bar(ui));
         self.render_header(ui);
         ui.add_space(12.0);
 
@@ -34,9 +39,6 @@ impl ShinyApp {
                 ui.add_space(8.0);
                 self.render_history(ui);
             });
-
-        ui.add_space(4.0);
-        self.render_status_bar(ui);
     }
 
     fn source_label(&self, info: &SourceInfo) -> String {
@@ -102,12 +104,12 @@ impl ShinyApp {
         }
     }
 
-    pub(super) fn render_status_bar(&self, ui: &mut egui::Ui) {
-        ui.add_space(4.0);
+    fn render_status_bar(&self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
         if let Some(notice) = self.storage_notice() {
             ui.colored_label(BAD, notice);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let dot = if self.running { GOOD } else { TEXT_DIM };
             let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().circle_filled(rect.center(), 4.0, dot);

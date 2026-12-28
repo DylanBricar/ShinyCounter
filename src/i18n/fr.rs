@@ -11,7 +11,7 @@ pub(super) const FR: Strings = Strings {
     settings: "Paramètres",
     hide_settings: "Masquer",
     source: "Source",
-    refresh: "Actualiser",
+    refresh: "Actualiser les sources",
     language: "Langue",
     encounters: "RENCONTRES",
     armed: "ARMÉ",

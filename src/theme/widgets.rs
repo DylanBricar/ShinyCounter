@@ -7,7 +7,10 @@ pub fn card<R>(ui: &mut egui::Ui, inner: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .stroke(egui::Stroke::new(1.0, BORDER))
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(16))
-        .show(ui, inner)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            inner(ui)
+        })
         .inner
 }
 

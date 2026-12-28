@@ -43,7 +43,7 @@ pub fn apply_accent(ctx: &egui::Context, accent: egui::Color32) {
 pub fn install(ctx: &egui::Context) {
     let mut style = (*ctx.global_style()).clone();
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-    style.spacing.button_padding = egui::vec2(14.0, 11.0);
+    style.spacing.button_padding = egui::vec2(14.0, 9.0);
     style.spacing.window_margin = egui::Margin::same(14);
     style.spacing.menu_margin = egui::Margin::same(8);
     style.spacing.indent = 18.0;
