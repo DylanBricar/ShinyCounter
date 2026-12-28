@@ -61,6 +61,10 @@ Récupère le binaire pour ta plateforme depuis la
 | Linux x86_64      | `ShinyCounter-<version>-linux-x86_64.tar.gz`    |
 | Linux aarch64     | `ShinyCounter-<version>-linux-aarch64.tar.gz`   |
 
+**Mise à jour depuis la 0.1.12 :** ferme l'ancienne version avant d'ouvrir la
+nouvelle. L'ancienne ne sait pas qu'une autre fenêtre est ouverte et réécrit ses
+réglages en se fermant, ce qui effacerait ce que la nouvelle a compté.
+
 #### Compiler depuis les sources
 
 ```bash
@@ -180,6 +184,10 @@ sudo apt install libxkbcommon-dev libgtk-3-dev libxcb1-dev libx11-dev \
   libgl1-mesa-dev libegl-dev libgbm-dev libdrm-dev libfontconfig1-dev \
   libpipewire-0.3-dev libdbus-1-dev libclang-dev clang pkg-config
 ```
+
+**Updating from 0.1.12:** close the old version before opening the new one. The
+old one cannot tell that another window is open and rewrites its settings when
+it closes, which would erase what the new one has counted.
 
 ### How to use
 
