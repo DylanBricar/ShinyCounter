@@ -150,6 +150,7 @@ pub struct Strings {
     pub info_session: &'static str,
     pub info_pick: &'static str,
     pub info_auto_update: &'static str,
+    pub picks_applied: &'static str,
     pub show: &'static str,
     pub to_place: &'static str,
     pub copy_suffix: &'static str,

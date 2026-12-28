@@ -107,6 +107,10 @@ impl ShinyApp {
         if !needs_restart {
             return;
         }
+        // Tried again when the user changes the setting, or at the next launch.
+        if self.server_error.is_some() {
+            return;
+        }
         self.server = None;
         match CounterServer::start(self.config.server_port) {
             Ok(s) => {
@@ -121,7 +125,6 @@ impl ShinyApp {
             }
             Err(e) => {
                 self.server_error = Some(e.to_string());
-                self.config.server_enabled = false;
             }
         }
     }

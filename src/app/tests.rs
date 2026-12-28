@@ -230,6 +230,24 @@ fn the_output_file_is_written_once_a_path_is_chosen() {
     std::fs::remove_file(&path).unwrap();
 }
 
+#[test]
+fn a_busy_port_is_reported_without_switching_the_overlay_off() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut app = app();
+    app.config.server_enabled = true;
+    app.config.server_port = taken.local_addr().unwrap().port();
+
+    app.ensure_server();
+    assert!(app.server.is_none());
+    assert!(app.server_error.is_some());
+    assert!(app.config.server_enabled);
+
+    drop(taken);
+    app.server_error = None;
+    app.ensure_server();
+    assert!(app.server.is_some());
+}
+
 struct AccessNode {
     node: egui::accesskit::Node,
     focused: bool,

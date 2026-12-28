@@ -19,7 +19,7 @@ impl ShinyApp {
             ui.horizontal_wrapped(|ui| self.render_detection_settings(ui));
             section_gap(ui);
             ui.horizontal_wrapped(|ui| self.render_server_settings(ui));
-            if self.config.server_enabled {
+            if self.server.is_some() {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| self.render_server_address(ui));
             }

@@ -290,7 +290,7 @@ impl ShinyApp {
         self.active_mut().active_group_mut().pickers = pickers;
         self.sync_hex_buf();
         self.mark_dirty();
-        self.status = format!("{} {} / {}", self.s().apply_picks, count, MAX_PICKERS);
+        self.status = format!("{} {count} / {MAX_PICKERS}", self.s().picks_applied);
     }
 
     pub(super) fn refresh_sources(&mut self) {
