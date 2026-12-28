@@ -418,7 +418,6 @@ jobs:
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>10.13</string>
             <key>NSHighResolutionCapable</key><true/>
-            <key>NSAppleEventsUsageDescription</key><string>Required to capture pixels from other windows.</string>
             <key>NSScreenCaptureUsageDescription</key><string>Shiny Counter samples on-screen colours to detect Pokémon encounters.</string>
             $ICON_PLIST
           </dict>
