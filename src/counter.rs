@@ -27,6 +27,10 @@ impl Default for CounterState {
 }
 
 impl CounterState {
+    pub fn new(armed: bool) -> Self {
+        Self { armed }
+    }
+
     pub fn is_armed(&self) -> bool {
         self.armed
     }

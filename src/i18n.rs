@@ -150,6 +150,32 @@ pub struct Strings {
     pub info_session: &'static str,
     pub info_pick: &'static str,
     pub info_auto_update: &'static str,
+    pub show: &'static str,
+    pub to_place: &'static str,
+    pub copy_suffix: &'static str,
+    pub zone: &'static str,
+    pub delete_zone: &'static str,
+    pub add_zone: &'static str,
+    pub remove_last_slot: &'static str,
+    pub expand_session: &'static str,
+    pub collapse_session: &'static str,
+    pub confirm_clear_log_title: &'static str,
+    pub confirm_clear_log_msg: &'static str,
+    pub server_enabled: &'static str,
+    pub target_color: &'static str,
+    pub hex_code: &'static str,
+    pub text_file: &'static str,
+    pub snapshot_note: &'static str,
+    pub restore_note: &'static str,
+    pub count_restored: &'static str,
+    pub place_pickers_first: &'static str,
+    pub capture_interrupted: &'static str,
+    pub capture_resumed: &'static str,
+    pub already_running: &'static str,
+    pub config_restored: &'static str,
+    pub config_reset: &'static str,
+    pub saving_disabled: &'static str,
+    pub open_failed: &'static str,
 }
 
 pub fn strings(lang: Lang) -> &'static Strings {
@@ -183,7 +209,7 @@ pub fn pluralize<'a>(lang: Lang, n: usize, singular: &'a str, plural: &'a str) -
 
 pub fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
     let s = s.trim().trim_start_matches('#');
-    if s.len() != 6 {
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let r = u8::from_str_radix(&s[0..2], 16).ok()?;
@@ -208,5 +234,8 @@ mod tests {
         assert_eq!(parse_hex("zzz"), None);
         assert_eq!(parse_hex("#1234"), None);
         assert_eq!(parse_hex(""), None);
+        assert_eq!(parse_hex("+1+2+3"), None);
+        // Six bytes, with a character boundary inside a colour pair.
+        assert_eq!(parse_hex("aé123"), None);
     }
 }

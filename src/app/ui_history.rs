@@ -1,8 +1,8 @@
-use super::helpers::{datetime_from_epoch, format_datetime, format_delta};
+use super::helpers::{datetime_from_epoch, format_datetime, format_delta, pager};
 use super::state::{PendingConfirm, ShinyApp};
 use crate::theme::{
-    card, ghost_button, info_icon, pill, pill_dot, BG, BORDER, GOOD, SHINY, SURFACE_2, TEXT,
-    TEXT_DIM,
+    card, ghost_button, icon_button, info_icon, pill, pill_dot, BORDER, GOOD, SHINY, SURFACE_2,
+    TEXT, TEXT_DIM,
 };
 use eframe::egui;
 use shiny_counter::i18n::{pluralize, Lang};
@@ -26,18 +26,13 @@ impl ShinyApp {
                 let sess_word = pluralize(lang, n_sessions, self.s().session, self.s().sessions);
                 let hit_word =
                     pluralize(lang, total_hits, self.s().hit_singular, self.s().hit_plural);
-                pill(
-                    ui,
-                    &format!("{n_sessions} {sess_word}"),
-                    self.accent32(),
-                    self.accent32(),
-                );
-                pill(ui, &format!("{total_hits} {hit_word}"), SHINY, SHINY);
+                pill(ui, &format!("{n_sessions} {sess_word}"), self.accent32());
+                pill(ui, &format!("{total_hits} {hit_word}"), SHINY);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let label = if self.show_history {
                         self.s().hide_settings
                     } else {
-                        self.s().history
+                        self.s().show
                     };
                     if ghost_button(ui, label).clicked() {
                         self.show_history = !self.show_history;
@@ -105,30 +100,15 @@ impl ShinyApp {
             .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let arrow = if is_expanded { "-" } else { "+" };
-                    let arrow_resp = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(arrow).color(TEXT).strong().size(14.0),
-                        )
-                        .fill(BG)
-                        .stroke(egui::Stroke::new(1.0, BORDER))
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .min_size(egui::vec2(28.0, 28.0)),
-                    );
-                    if arrow_resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if arrow_resp.clicked() {
-                        toggle = true;
-                    }
-                    pill(
-                        ui,
-                        &format!("{} #{}", self.s().session, idx + 1),
-                        accent,
-                        accent,
-                    );
+                    let (glyph, name) = if is_expanded {
+                        ("-", self.s().collapse_session)
+                    } else {
+                        ("+", self.s().expand_session)
+                    };
+                    toggle = icon_button(ui, glyph, name, TEXT).clicked();
+                    pill(ui, &format!("{} #{}", self.s().session, idx + 1), accent);
                     if is_open {
-                        pill_dot(ui, self.s().open_session, GOOD, GOOD);
+                        pill_dot(ui, self.s().open_session, GOOD);
                     }
                     ui.label(
                         egui::RichText::new(&started)
@@ -148,7 +128,7 @@ impl ShinyApp {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let w = pluralize(lang, total, self.s().hit_singular, self.s().hit_plural);
-                    pill(ui, &format!("{total} {w}"), SHINY, SHINY);
+                    pill(ui, &format!("{total} {w}"), SHINY);
                     ui.label(
                         egui::RichText::new(format!("{} : {duration}", self.s().duration))
                             .color(TEXT_DIM)
@@ -190,7 +170,7 @@ impl ShinyApp {
                             .collect();
                         for h in &hits_page {
                             ui.horizontal(|ui| {
-                                pill(ui, &format!("#{}", h.index), SHINY, SHINY);
+                                pill(ui, &format!("#{}", h.index), SHINY);
                                 ui.label(
                                     egui::RichText::new(&h.timestamp)
                                         .monospace()
@@ -208,33 +188,8 @@ impl ShinyApp {
                                 );
                             });
                         }
-                        if pages > 1 {
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                let can_prev = page > 0;
-                                let can_next = page + 1 < pages;
-                                ui.add_enabled_ui(can_prev, |ui| {
-                                    if ghost_button(ui, self.s().page_prev).clicked() {
-                                        self.session_pages.insert(idx, page - 1);
-                                    }
-                                });
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} {} / {}",
-                                        self.s().page,
-                                        page + 1,
-                                        pages
-                                    ))
-                                    .color(TEXT_DIM)
-                                    .small(),
-                                );
-                                ui.add_enabled_ui(can_next, |ui| {
-                                    if ghost_button(ui, self.s().page_next).clicked() {
-                                        self.session_pages.insert(idx, page + 1);
-                                    }
-                                });
-                            });
-                        }
+                        let page = pager(ui, self.s(), page, pages);
+                        self.session_pages.insert(idx, page);
                     }
                 }
             });

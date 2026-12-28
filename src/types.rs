@@ -1,5 +1,9 @@
+mod source;
+
 use crate::i18n::Lang;
 use serde::{Deserialize, Serialize};
+
+pub use source::CaptureSource;
 
 pub const MIN_PICKERS: usize = 1;
 pub const MAX_PICKERS: usize = 8;
@@ -31,11 +35,19 @@ impl Color {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct PickerPoint {
     pub x: i32,
     pub y: i32,
     pub target: Color,
+}
+
+impl PickerPoint {
+    /// A new picker sits at the origin with a black target until the user
+    /// places it. Sampling it would count every black screen.
+    pub fn is_placed(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -82,6 +94,10 @@ pub struct PickerGroup {
     pub count: u32,
     #[serde(default)]
     pub sessions: Vec<SessionRecord>,
+    /// False while the last counted encounter may still be on screen. Kept
+    /// across stop/start and restarts so the same frame is never counted twice.
+    #[serde(default = "default_true")]
+    pub armed: bool,
 }
 
 impl PickerGroup {
@@ -91,7 +107,12 @@ impl PickerGroup {
             pickers: vec![PickerPoint::default(); 3],
             count: 0,
             sessions: Vec::new(),
+            armed: true,
         }
+    }
+
+    pub fn has_placed_picker(&self) -> bool {
+        self.pickers.iter().any(PickerPoint::is_placed)
     }
 
     pub fn normalize(&mut self) {
@@ -204,6 +225,7 @@ impl Preset {
         for group in &mut copy.groups {
             group.count = 0;
             group.sessions.clear();
+            group.armed = true;
         }
         copy
     }
@@ -278,19 +300,6 @@ pub struct LogEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum CaptureSource {
-    Monitor { index: usize },
-    Window { id: u32, title: String, app: String },
-}
-
-impl Default for CaptureSource {
-    fn default() -> Self {
-        CaptureSource::Monitor { index: 0 }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub presets: Vec<Preset>,
     pub active_preset_index: usize,
@@ -360,7 +369,10 @@ impl Config {
             self.server_port = 7878;
         }
         if let Some(idx) = self._monitor_index_legacy.take() {
-            self.capture = CaptureSource::Monitor { index: idx };
+            self.capture = CaptureSource::Monitor {
+                index: idx,
+                name: String::new(),
+            };
         }
         // Drop expired snoozes so they don't bloat the config forever.
         let now = std::time::SystemTime::now()

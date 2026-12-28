@@ -8,8 +8,18 @@ mod icon;
 mod theme;
 
 use eframe::egui;
+use shiny_counter::i18n;
+use shiny_counter::storage::{self, InstanceLock};
 
 fn main() -> eframe::Result<()> {
+    // Held until the process ends.
+    let instance_lock = storage::lock_instance();
+    let loaded = storage::load();
+    if matches!(instance_lock, InstanceLock::AlreadyRunning) {
+        app::show_error_dialog(i18n::strings(loaded.config.language).already_running);
+        return Ok(());
+    }
+
     let icon_size = icon::size();
     let icon_data = egui::IconData {
         rgba: icon::rgba(),
@@ -29,6 +39,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Shiny Counter",
         options,
-        Box::new(|cc| Ok(Box::new(app::ShinyApp::new(cc)))),
+        Box::new(|_cc| Ok(Box::new(app::ShinyApp::new(loaded)))),
     )
 }

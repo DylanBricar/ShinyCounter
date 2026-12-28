@@ -1,4 +1,4 @@
-use super::helpers::format_local_now;
+use super::helpers::{format_local_now, show_error_dialog};
 use super::sessions::close_open_sessions_from_previous_run;
 use crate::theme;
 use eframe::egui;
@@ -8,12 +8,11 @@ use shiny_counter::capture_worker::CaptureWorker;
 use shiny_counter::i18n;
 use shiny_counter::os_accent;
 use shiny_counter::server::CounterServer;
-use shiny_counter::storage;
-use shiny_counter::types::{
-    Color, Config, LogEntry, PickerPoint, Preset, MAX_PICKERS, MIN_PICKERS,
-};
+use shiny_counter::storage::{LoadOutcome, LoadWarning};
+use shiny_counter::types::{Color, Config, LogEntry, PickerPoint, Preset, MAX_PICKERS};
 use shiny_counter::update::{self, UpdateChannel};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]
@@ -41,6 +40,7 @@ pub(super) enum PendingConfirm {
     ResetCounter,
     DeletePreset,
     ClearHistory,
+    ClearLog,
     DeleteGroup(usize),
     DeletePicker(usize),
 }
@@ -52,11 +52,8 @@ pub struct ShinyApp {
     /// Background capture thread — always running when sampling is active.
     /// Replaced when the capture source changes.
     pub(super) capture_worker: Option<CaptureWorker>,
-    /// Tracks the last known active preset index so ensure_capture_worker can
-    /// detect preset switches and reseed counts accordingly.
-    pub(super) worker_preset_index: usize,
     pub(super) running: bool,
-    pub(super) last_sample: Vec<Color>,
+    pub(super) last_sample: Vec<Option<Color>>,
     pub(super) status: String,
     pub(super) server: Option<CounterServer>,
     pub(super) server_error: Option<String>,
@@ -64,13 +61,18 @@ pub struct ShinyApp {
     pub(super) sources_refreshed_at: Instant,
     pub(super) mode: Mode,
     pub(super) rename_buf: String,
+    pub(super) output_buf: String,
     pub(super) note_buf: String,
     pub(super) hex_buf: HashMap<usize, String>,
     pub(super) dirty: bool,
     /// True when UI data that can affect the sampler changed. This avoids
     /// rebuilding nested picker vectors on every 16 ms repaint.
     pub(super) worker_config_dirty: bool,
-    pub(super) last_save: Instant,
+    /// Where the config is saved; `None` when saving is off.
+    pub(super) save_path: Option<PathBuf>,
+    pub(super) load_warning: Option<LoadWarning>,
+    pub(super) save_error: Option<String>,
+    pub(super) next_save_at: Instant,
     pub(super) theme_installed: bool,
     pub(super) show_settings: bool,
     pub(super) show_history: bool,
@@ -107,39 +109,65 @@ pub(super) fn remove_picker_group(preset: &mut Preset, group_idx: usize) -> bool
     true
 }
 
+/// The screenshot as a texture, reduced when it exceeds what the GPU accepts
+/// (egui aborts on a larger one). Colours are still read from the original.
+fn preview_image(image: &RgbaImage, max_side: usize) -> egui::ColorImage {
+    let max_side = u32::try_from(max_side).unwrap_or(u32::MAX);
+    if image.width() <= max_side && image.height() <= max_side {
+        let size = [image.width() as usize, image.height() as usize];
+        return egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    }
+    let ratio = f64::from(max_side) / f64::from(image.width().max(image.height()));
+    let side = |length: u32| ((f64::from(length) * ratio) as u32).clamp(1, max_side);
+    let reduced = image::imageops::thumbnail(image, side(image.width()), side(image.height()));
+    let size = [reduced.width() as usize, reduced.height() as usize];
+    egui::ColorImage::from_rgba_unmultiplied(size, reduced.as_raw())
+}
+
 impl ShinyApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let storage::LoadOutcome {
-            mut config,
+    pub fn new(loaded: LoadOutcome) -> Self {
+        let mut app = Self::with_config(loaded);
+        app.sources = list_sources();
+        app.os_accent = os_accent::detect();
+        update::spawn_check(app.update_channel.clone());
+        // The overlay server starts on the first frame and gets the count then.
+        app.write_output_file();
+        app
+    }
+
+    /// The app without its links to the outside: no source list, no network.
+    pub(super) fn with_config(loaded: LoadOutcome) -> Self {
+        let LoadOutcome {
+            config,
             warning,
-        } = storage::load_with_warning();
-        config.ensure_invariants();
-        let sources = list_sources();
-        let initial_status =
-            warning.unwrap_or_else(|| i18n::strings(config.language).ready.to_string());
+            save_path,
+        } = loaded;
         let mut app = Self {
-            status: initial_status,
+            status: i18n::strings(config.language).ready.into(),
+            rename_buf: String::new(),
+            output_buf: String::new(),
+            save_path,
+            load_warning: warning,
+            save_error: None,
             config,
             capture_worker: None,
-            worker_preset_index: usize::MAX,
             running: false,
             last_sample: Vec::new(),
             server: None,
             server_error: None,
-            sources,
+            sources: Vec::new(),
             sources_refreshed_at: Instant::now(),
             mode: Mode::Idle,
-            rename_buf: String::new(),
             note_buf: String::new(),
             hex_buf: HashMap::new(),
             dirty: false,
             worker_config_dirty: true,
-            last_save: Instant::now(),
+            next_save_at: Instant::now(),
             theme_installed: false,
             show_settings: false,
             show_history: false,
             pending_confirm: PendingConfirm::None,
-            os_accent: os_accent::detect(),
+            os_accent: os_accent::fallback(),
             journal_page: 0,
             expanded_sessions: HashSet::new(),
             session_pages: HashMap::new(),
@@ -148,17 +176,13 @@ impl ShinyApp {
             update_auto_opened_for: None,
             update_auto_initiated: false,
         };
-        // Fire and forget a one-shot release check on launch.
-        update::spawn_check(app.update_channel.clone());
         // Close any leftover open sessions from a previous run.
         if close_open_sessions_from_previous_run(&mut app.config) {
             app.mark_dirty();
         }
+        app.rename_buf = app.active().name.clone();
+        app.sync_output_buf();
         app.sync_hex_buf();
-        // Sync the output file to the active preset's current count on boot.
-        // The HTTP server is started lazily via ensure_server() and calls
-        // s.update() itself, so we only need to handle the file here.
-        app.write_output_file();
         app
     }
 
@@ -227,11 +251,11 @@ impl ShinyApp {
     pub(super) fn begin_pick(&mut self, ctx: &egui::Context) {
         match capture(&self.config.capture) {
             Ok(img) => {
-                let size = [img.width() as usize, img.height() as usize];
-                let raw = img.as_raw();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, raw);
-                let texture =
-                    ctx.load_texture("pick_capture", color_image, egui::TextureOptions::LINEAR);
+                let texture = ctx.load_texture(
+                    "pick_capture",
+                    preview_image(&img, ctx.input(|i| i.max_texture_side)),
+                    egui::TextureOptions::LINEAR,
+                );
                 let n = self.active().active_group().pickers.len();
                 self.mode = Mode::Picking(PickSession {
                     image: img,
@@ -252,34 +276,34 @@ impl ShinyApp {
             self.status = self.s().pick_cancelled.into();
             return;
         }
-        let n = assigned.len().clamp(MIN_PICKERS, MAX_PICKERS);
-        let mut pickers: Vec<PickerPoint> = Vec::with_capacity(n);
-        for i in 0..n {
-            if let Some(c) = assigned.get(i) {
-                pickers.push(PickerPoint {
-                    x: c.x,
-                    y: c.y,
-                    target: c.color,
-                });
-            } else {
-                pickers.push(PickerPoint::default());
-            }
-        }
+        let count = assigned.len();
+        let pickers = assigned
+            .into_iter()
+            .map(|click| PickerPoint {
+                x: click.x,
+                y: click.y,
+                target: click.color,
+            })
+            .collect();
         self.active_mut().active_group_mut().pickers = pickers;
         self.sync_hex_buf();
         self.mark_dirty();
-        self.status = format!(
-            "{} {} / {}",
-            self.s().apply_picks,
-            assigned.len(),
-            MAX_PICKERS
-        );
+        self.status = format!("{} {} / {}", self.s().apply_picks, count, MAX_PICKERS);
+    }
+
+    pub(super) fn refresh_sources(&mut self) {
+        self.sources = list_sources();
+        self.sources_refreshed_at = Instant::now();
+    }
+
+    pub(super) fn forget_expanded_sessions(&mut self) {
+        self.expanded_sessions.clear();
+        self.session_pages.clear();
     }
 
     pub(super) fn refresh_sources_if_stale(&mut self) {
-        if self.sources_refreshed_at.elapsed() > Duration::from_secs(8) {
-            self.sources = list_sources();
-            self.sources_refreshed_at = Instant::now();
+        if self.sources_refreshed_at.elapsed() > Duration::from_secs(2) {
+            self.refresh_sources();
         }
     }
 }
@@ -293,9 +317,10 @@ impl eframe::App for ShinyApp {
         // Apply the active preset's accent every frame so changes propagate
         // immediately to stock egui widgets.
         theme::apply_accent(ctx, self.accent32());
-        self.refresh_sources_if_stale();
         self.ensure_server();
         self.tick(ctx);
+        // Here rather than in `ui`, which does not run while minimized.
+        self.flush_save();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -320,13 +345,15 @@ impl eframe::App for ShinyApp {
         }
         self.render_confirm_modal(&ctx);
         self.render_update_modal(&ctx);
-        self.flush_save();
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.stop_capture_worker_and_reconcile();
         self.close_session();
-        let _ = storage::save(&self.config);
+        if !self.save_now() {
+            let message = self.storage_notice().unwrap_or_default();
+            show_error_dialog(&message);
+        }
     }
 }
 

@@ -1,6 +1,18 @@
-use super::sampling::commit_samples;
+use super::sampling::{commit_samples, Commit};
 use super::*;
 use std::time::{Duration, Instant};
+
+mod hunt;
+
+const NEW_ZONE: CounterSeed = CounterSeed {
+    count: 0,
+    armed: true,
+};
+
+fn seeds(counts: &[u32]) -> Vec<CounterSeed> {
+    let seed = |&count| CounterSeed { count, armed: true };
+    counts.iter().map(seed).collect()
+}
 
 fn test_worker(groups: Vec<GroupConfig>, counts: &[u32]) -> CaptureWorker {
     CaptureWorker {
@@ -13,7 +25,7 @@ fn test_worker(groups: Vec<GroupConfig>, counts: &[u32]) -> CaptureWorker {
                 },
                 revision: 0,
             }),
-            runtime: Mutex::new(RuntimeState::new(counts)),
+            runtime: Mutex::new(RuntimeState::new(&seeds(counts))),
             alive: AtomicBool::new(true),
         }),
         source: CaptureSource::default(),
@@ -23,7 +35,7 @@ fn test_worker(groups: Vec<GroupConfig>, counts: &[u32]) -> CaptureWorker {
 
 #[test]
 fn manual_count_change_discards_a_stale_increment_event() {
-    let mut runtime = RuntimeState::new(&[5]);
+    let mut runtime = RuntimeState::new(&seeds(&[5]));
     runtime.events.push(SampleEvent::Incremented {
         group_idx: 0,
         new_count: 6,
@@ -32,21 +44,6 @@ fn manual_count_change_discards_a_stale_increment_event() {
     runtime.set_count(0, 10);
 
     assert_eq!(runtime.counts, vec![10]);
-    assert!(runtime.events.is_empty());
-}
-
-#[test]
-fn replacing_preset_resets_all_runtime_state_together() {
-    let mut runtime = RuntimeState::new(&[5, 9]);
-    runtime.counters[0].tick(&[Color::new(1, 2, 3)], &[Color::new(1, 2, 3)], 0, &mut 5);
-    runtime.events.push(SampleEvent::Armed { group_idx: 1 });
-
-    runtime.replace_counts(&[42]);
-
-    assert_eq!(runtime.counts, vec![42]);
-    assert_eq!(runtime.counters.len(), 1);
-    assert!(runtime.counters[0].is_armed());
-    assert_eq!(runtime.live_samples, vec![Vec::<Color>::new()]);
     assert!(runtime.events.is_empty());
 }
 
@@ -136,11 +133,11 @@ fn stale_sample_cannot_overwrite_a_manual_count() {
             interval_ms: 100,
         },
         stale_revision,
-        vec![Some((vec![Color::new(1, 2, 3)], vec![Color::new(1, 2, 3)]))],
+        vec![vec![Some(Color::new(1, 2, 3))]],
     );
 
-    assert!(!committed);
-    assert_eq!(worker.count(0), 10);
+    assert_eq!(committed, Commit::Stale);
+    assert_eq!(worker.shared.runtime.lock().counts, vec![10]);
     assert!(worker.drain_events().is_empty());
 }
 
@@ -160,20 +157,17 @@ fn valid_multi_group_sample_commits_every_increment_atomically() {
         interval_ms: 100,
     };
 
-    assert!(commit_samples(
-        &worker.shared,
-        &cfg,
-        revision,
-        vec![
-            Some((vec![Color::new(1, 2, 3)], vec![Color::new(1, 2, 3)])),
-            Some((vec![Color::new(4, 5, 6)], vec![Color::new(4, 5, 6)])),
-        ],
-    ));
+    let samples = vec![
+        vec![Some(Color::new(1, 2, 3))],
+        vec![Some(Color::new(4, 5, 6))],
+    ];
+    let committed = commit_samples(&worker.shared, &cfg, revision, samples.clone());
+
+    assert_eq!(committed, Commit::Events);
 
     let runtime = worker.shared.runtime.lock();
     assert_eq!(runtime.counts, vec![6, 11]);
-    assert_eq!(runtime.live_samples[0], vec![Color::new(1, 2, 3)]);
-    assert_eq!(runtime.live_samples[1], vec![Color::new(4, 5, 6)]);
+    assert_eq!(runtime.live_samples, samples);
     assert!(!runtime.counters[0].is_armed());
     assert!(!runtime.counters[1].is_armed());
     assert!(matches!(
@@ -201,14 +195,17 @@ fn public_topology_changes_reject_mismatched_counter_lengths() {
         tolerance: 0,
         interval_ms: 100,
     };
-    assert!(CaptureWorker::start(CaptureSource::default(), invalid.clone(), &[0]).is_err());
+    assert!(CaptureWorker::start(
+        CaptureSource::default(),
+        invalid.clone(),
+        &seeds(&[0]),
+        Box::new(|| {}),
+    )
+    .is_err());
 
     let worker = test_worker(vec![group], &[7]);
-    assert!(worker.replace_config(invalid.clone(), &[7]).is_err());
     assert!(worker.update_config(invalid.clone()).is_err());
-    assert!(worker.insert_group(1, invalid.clone(), &[7]).is_err());
-    assert!(worker.remove_group(0, invalid, &[7]).is_err());
-    assert!(worker.set_counts(&[7, 8]).is_err());
+    assert!(worker.remove_group(0, invalid).is_err());
     assert!(worker
         .insert_group(
             2,
@@ -224,7 +221,7 @@ fn public_topology_changes_reject_mismatched_counter_lengths() {
                 tolerance: 0,
                 interval_ms: 100,
             },
-            &[7, 8],
+            NEW_ZONE,
         )
         .is_err());
     assert!(worker
@@ -235,10 +232,9 @@ fn public_topology_changes_reject_mismatched_counter_lengths() {
                 tolerance: 0,
                 interval_ms: 100,
             },
-            &[],
         )
         .is_err());
-    assert_eq!(worker.count(0), 7);
+    assert_eq!(worker.shared.runtime.lock().counts, vec![7]);
 }
 
 #[test]
@@ -267,7 +263,7 @@ fn adding_a_group_preserves_existing_counter_state_and_events() {
                 tolerance: 0,
                 interval_ms: 100,
             },
-            &[6, 0],
+            NEW_ZONE,
         )
         .expect("matching topology should be accepted");
 
@@ -315,7 +311,6 @@ fn removing_a_group_remaps_pending_events() {
                 tolerance: 0,
                 interval_ms: 100,
             },
-            &[8],
         )
         .expect("matching topology should be accepted");
 
@@ -342,7 +337,8 @@ fn dropping_worker_interrupts_a_long_idle_wait() {
             tolerance: 0,
             interval_ms: 10_000,
         },
-        &[0],
+        &seeds(&[0]),
+        Box::new(|| {}),
     )
     .expect("worker thread should start");
 
@@ -369,7 +365,7 @@ fn shutdown_returns_events_committed_before_the_worker_stops() {
             new_count: 6,
         });
 
-    let events = worker.shutdown();
+    let (events, armed) = worker.shutdown();
 
     assert!(matches!(
         events.as_slice(),
@@ -378,4 +374,5 @@ fn shutdown_returns_events_committed_before_the_worker_stops() {
             new_count: 6
         }]
     ));
+    assert_eq!(armed, vec![true]);
 }

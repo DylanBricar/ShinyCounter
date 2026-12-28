@@ -23,7 +23,11 @@ pub enum SampleEvent {
     Incremented { group_idx: usize, new_count: u32 },
     /// A group re-armed after being disarmed.
     Armed { group_idx: usize },
-    /// The capture source failed (error message).
+    /// The capture source failed and is being retried (error message).
+    CaptureInterrupted(String),
+    /// The capture source answers again after an interruption.
+    CaptureResumed,
+    /// The capture source kept failing: the worker has stopped (error message).
     CaptureError(String),
 }
 
@@ -46,14 +50,24 @@ pub struct WorkerConfig {
     pub interval_ms: u64,
 }
 
-fn validate_topology(cfg: &WorkerConfig, counts: &[u32]) -> std::io::Result<()> {
-    if cfg.groups.len() != counts.len() {
+/// Starting point of one group's counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CounterSeed {
+    pub count: u32,
+    /// False when the last counted encounter may still be on screen.
+    pub armed: bool,
+}
+
+/// Called from the worker thread after it queued events.
+pub type Notify = Box<dyn Fn() + Send>;
+
+fn validate_topology(cfg: &WorkerConfig, counters: usize) -> std::io::Result<()> {
+    if cfg.groups.len() != counters {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!(
-                "capture topology has {} groups but {} counters",
+                "capture topology has {} groups but {counters} counters",
                 cfg.groups.len(),
-                counts.len()
             ),
         ));
     }
@@ -94,15 +108,16 @@ impl CaptureWorker {
     pub fn start(
         source: CaptureSource,
         cfg: WorkerConfig,
-        counts: &[u32],
+        seeds: &[CounterSeed],
+        notify: Notify,
     ) -> std::io::Result<Self> {
-        validate_topology(&cfg, counts)?;
+        validate_topology(&cfg, seeds.len())?;
         let shared = Arc::new(Shared {
             config: Mutex::new(VersionedConfig {
                 value: cfg,
                 revision: 0,
             }),
-            runtime: Mutex::new(RuntimeState::new(counts)),
+            runtime: Mutex::new(RuntimeState::new(seeds)),
             alive: AtomicBool::new(true),
         });
 
@@ -111,7 +126,7 @@ impl CaptureWorker {
 
         let handle = thread::Builder::new()
             .name("shiny-sampler".into())
-            .spawn(move || worker_loop(shared_clone, source_clone))?;
+            .spawn(move || worker_loop(shared_clone, source_clone, notify))?;
 
         Ok(Self {
             shared,
@@ -121,7 +136,7 @@ impl CaptureWorker {
     }
 
     pub fn source_changed(&self, current: &CaptureSource) -> bool {
-        !sources_equal(&self.source, current)
+        !self.source.same_as(current)
     }
 
     pub fn update_config(&self, cfg: WorkerConfig) -> std::io::Result<()> {
@@ -129,31 +144,11 @@ impl CaptureWorker {
         if versioned.value == cfg {
             return Ok(());
         }
-        let n = cfg.groups.len();
         let mut runtime = self.shared.runtime.lock();
-        validate_topology(&cfg, &runtime.counts)?;
+        validate_topology(&cfg, runtime.counts.len())?;
         versioned.value = cfg;
         versioned.revision = versioned.revision.wrapping_add(1);
-        runtime.live_samples.resize_with(n, Vec::new);
         runtime.live_samples.iter_mut().for_each(Vec::clear);
-        runtime.counters.resize_with(n, CounterState::default);
-        runtime.counts.resize(n, 0);
-        runtime.events.retain(|event| match event {
-            SampleEvent::Incremented { group_idx, .. } | SampleEvent::Armed { group_idx } => {
-                *group_idx < n
-            }
-            SampleEvent::CaptureError(_) => true,
-        });
-        self.wake_worker();
-        Ok(())
-    }
-
-    pub fn replace_config(&self, cfg: WorkerConfig, counts: &[u32]) -> std::io::Result<()> {
-        validate_topology(&cfg, counts)?;
-        let mut versioned = self.shared.config.lock();
-        versioned.value = cfg;
-        versioned.revision = versioned.revision.wrapping_add(1);
-        self.shared.runtime.lock().replace_counts(counts);
         self.wake_worker();
         Ok(())
     }
@@ -162,9 +157,8 @@ impl CaptureWorker {
         &self,
         group_idx: usize,
         cfg: WorkerConfig,
-        counts: &[u32],
+        seed: CounterSeed,
     ) -> std::io::Result<()> {
-        validate_topology(&cfg, counts)?;
         let mut versioned = self.shared.config.lock();
         let mut runtime = self.shared.runtime.lock();
         let old_len = versioned.value.groups.len();
@@ -179,18 +173,12 @@ impl CaptureWorker {
         }
         versioned.value = cfg;
         versioned.revision = versioned.revision.wrapping_add(1);
-        runtime.insert_group(group_idx, counts[group_idx]);
+        runtime.insert_group(group_idx, seed);
         self.wake_worker();
         Ok(())
     }
 
-    pub fn remove_group(
-        &self,
-        group_idx: usize,
-        cfg: WorkerConfig,
-        counts: &[u32],
-    ) -> std::io::Result<()> {
-        validate_topology(&cfg, counts)?;
+    pub fn remove_group(&self, group_idx: usize, cfg: WorkerConfig) -> std::io::Result<()> {
         let mut versioned = self.shared.config.lock();
         let mut runtime = self.shared.runtime.lock();
         let old_len = versioned.value.groups.len();
@@ -208,22 +196,6 @@ impl CaptureWorker {
         runtime.remove_group(group_idx);
         self.wake_worker();
         Ok(())
-    }
-
-    pub fn set_counts(&self, counts: &[u32]) -> std::io::Result<()> {
-        let mut versioned = self.shared.config.lock();
-        validate_topology(&versioned.value, counts)?;
-        versioned.revision = versioned.revision.wrapping_add(1);
-        self.shared.runtime.lock().replace_counts(counts);
-        self.wake_worker();
-        Ok(())
-    }
-
-    pub fn reset_counters(&self) {
-        self.invalidate_in_flight_sample();
-        let mut runtime = self.shared.runtime.lock();
-        let count = runtime.counts.len();
-        runtime.replace_counts(&vec![0; count]);
     }
 
     pub fn reset_counter(&self, gi: usize) {
@@ -246,7 +218,8 @@ impl CaptureWorker {
         std::mem::take(&mut self.shared.runtime.lock().events)
     }
 
-    pub fn live_samples(&self, gi: usize) -> Vec<Color> {
+    /// Last colour read by each picker; `None` for one outside the source.
+    pub fn live_samples(&self, gi: usize) -> Vec<Option<Color>> {
         self.shared
             .runtime
             .lock()
@@ -256,29 +229,21 @@ impl CaptureWorker {
             .unwrap_or_default()
     }
 
-    pub fn is_armed(&self, gi: usize) -> bool {
-        self.shared
-            .runtime
-            .lock()
+    /// Armed state of every group, in group order.
+    pub fn armed_states(&self) -> Vec<bool> {
+        let runtime = self.shared.runtime.lock();
+        runtime
             .counters
-            .get(gi)
-            .map(|c| c.is_armed())
-            .unwrap_or(true)
+            .iter()
+            .map(CounterState::is_armed)
+            .collect()
     }
 
-    pub fn count(&self, gi: usize) -> u32 {
-        self.shared
-            .runtime
-            .lock()
-            .counts
-            .get(gi)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    pub fn shutdown(mut self) -> Vec<SampleEvent> {
+    /// Stop the thread, then return the events it had committed and the final
+    /// armed state of every group.
+    pub fn shutdown(mut self) -> (Vec<SampleEvent>, Vec<bool>) {
         self.stop_and_join();
-        std::mem::take(&mut self.shared.runtime.lock().events)
+        (self.drain_events(), self.armed_states())
     }
 
     fn invalidate_in_flight_sample(&self) {
@@ -305,27 +270,6 @@ impl CaptureWorker {
 impl Drop for CaptureWorker {
     fn drop(&mut self) {
         self.stop_and_join();
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Worker loop
-//
-// Strategy: where the platform exposes compatible pixel coordinates, capture
-// the smallest monitor region containing every picker ONCE per tick. Window
-// and macOS Retina capture remain full-frame for correctness. The image never
-// leaves this thread — no Arc sharing, no memory accumulation.
-//
-// Peak memory = 1 frame at a time, regardless of interval or group count.
-// ---------------------------------------------------------------------------
-
-fn sources_equal(a: &CaptureSource, b: &CaptureSource) -> bool {
-    match (a, b) {
-        (CaptureSource::Monitor { index: i1 }, CaptureSource::Monitor { index: i2 }) => i1 == i2,
-        (CaptureSource::Window { id: id1, .. }, CaptureSource::Window { id: id2, .. }) => {
-            id1 == id2
-        }
-        _ => false,
     }
 }
 

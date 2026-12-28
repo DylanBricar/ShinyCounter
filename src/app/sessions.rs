@@ -105,12 +105,4 @@ impl ShinyApp {
         let stamp = format_local_now(self.config.language);
         close_sessions(self.active_mut(), now, &stamp);
     }
-
-    /// Close the open session in every group of the active preset.
-    /// Used when the capture source fails — all groups stop together.
-    pub(super) fn close_all_sessions(&mut self) {
-        let now = epoch_now();
-        let stamp = format_local_now(self.config.language);
-        close_sessions(self.active_mut(), now, &stamp);
-    }
 }

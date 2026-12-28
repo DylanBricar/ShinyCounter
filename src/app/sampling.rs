@@ -1,277 +1,310 @@
 use super::state::ShinyApp;
 use eframe::egui;
-use shiny_counter::capture_worker::{CaptureWorker, GroupConfig, SampleEvent, WorkerConfig};
+use shiny_counter::capture_worker::{
+    CaptureWorker, CounterSeed, GroupConfig, SampleEvent, WorkerConfig,
+};
+use shiny_counter::types::{Color, PickerGroup, Preset};
+use shiny_counter::update::UpdateStatus;
 use std::time::Duration;
 
-pub(super) fn partition_capture_errors(
-    events: Vec<SampleEvent>,
-) -> (Vec<SampleEvent>, Option<String>) {
-    let mut error = None;
-    let events = events
-        .into_iter()
-        .filter_map(|event| match event {
-            SampleEvent::CaptureError(message) => {
-                error = Some(message);
-                None
-            }
-            other => Some(other),
-        })
-        .collect();
-    (events, error)
+/// The worker wakes the UI for every event, so these only pace what has no
+/// event of its own: the live colours, background status and pending saves.
+const REPAINT_BUSY: Duration = Duration::from_millis(100);
+const REPAINT_IDLE: Duration = Duration::from_millis(500);
+
+fn seed(group: &PickerGroup) -> CounterSeed {
+    CounterSeed {
+        count: group.count,
+        armed: group.armed,
+    }
+}
+
+/// Pickers that were never placed are left out: they would block the zone, or
+/// count every black screen.
+fn worker_config(preset: &Preset) -> WorkerConfig {
+    let pickers = |group: &PickerGroup| {
+        let placed = group.pickers.iter().filter(|p| p.is_placed());
+        placed.map(|p| (p.x, p.y, p.target)).collect()
+    };
+    WorkerConfig {
+        groups: preset
+            .groups
+            .iter()
+            .map(|group| GroupConfig {
+                pickers: pickers(group),
+            })
+            .collect(),
+        tolerance: preset.tolerance,
+        interval_ms: preset.interval_ms.max(1),
+    }
 }
 
 impl ShinyApp {
-    /// Atomically replace worker configuration and counts after a preset or
-    /// group-topology change, invalidating any sample captured beforehand.
-    pub(super) fn sync_counters(&mut self) {
-        let config = self.make_worker_config();
-        let counts: Vec<u32> = self.active().groups.iter().map(|g| g.count).collect();
-        let error = self
-            .capture_worker
-            .as_ref()
-            .and_then(|worker| worker.replace_config(config, &counts).err());
-        if let Some(error) = error {
-            self.handle_worker_config_error(error);
+    pub(super) fn start_watching(&mut self) {
+        if !self
+            .active()
+            .groups
+            .iter()
+            .any(PickerGroup::has_placed_picker)
+        {
+            self.status = self.s().place_pickers_first.into();
+            return;
         }
-        self.worker_preset_index = self.active_idx();
+        self.running = true;
+        self.open_session();
+        self.status = format!(
+            "{} {:.2}s",
+            self.s().watching_msg,
+            self.active().interval_ms as f32 / 1000.0
+        );
+        self.mark_dirty();
+    }
+
+    pub(super) fn stop_watching(&mut self) {
+        let capture_error = self.stop_capture_worker_and_reconcile();
+        self.running = false;
+        self.close_session();
+        self.last_sample.clear();
+        if capture_error.is_none() {
+            self.status = self.s().paused.into();
+        }
+        self.mark_dirty();
+    }
+
+    /// Select another preset. The worker is stopped first so its pending
+    /// encounters are recorded in the preset they belong to.
+    pub(super) fn switch_preset(&mut self, index: usize) {
+        self.leave_active_preset();
+        self.config.active_preset_index = index;
+        self.enter_active_preset();
+    }
+
+    pub(super) fn leave_active_preset(&mut self) {
+        if self.running {
+            self.stop_capture_worker_and_reconcile();
+            self.close_session();
+        }
+    }
+
+    pub(super) fn enter_active_preset(&mut self) {
+        self.last_sample.clear();
+        self.rename_buf = self.active().name.clone();
+        self.sync_output_buf();
+        self.sync_hex_buf();
+        self.forget_expanded_sessions();
+        if self.running {
+            self.open_session();
+        }
+        self.mark_dirty();
+        self.broadcast_state();
     }
 
     pub(super) fn sync_added_group(&mut self, group_idx: usize) {
-        let config = self.make_worker_config();
-        let counts: Vec<u32> = self.active().groups.iter().map(|g| g.count).collect();
-        let error = self
+        let config = worker_config(self.active());
+        let seed = seed(&self.active().groups[group_idx]);
+        let result = self
             .capture_worker
             .as_ref()
-            .and_then(|worker| worker.insert_group(group_idx, config, &counts).err());
-        if let Some(error) = error {
-            self.handle_worker_config_error(error);
+            .map_or(Ok(()), |w| w.insert_group(group_idx, config, seed));
+        if let Err(error) = result {
+            self.stop_after_capture_error(error.to_string());
         }
-        self.worker_preset_index = self.active_idx();
     }
 
     pub(super) fn sync_removed_group(&mut self, group_idx: usize) {
-        let config = self.make_worker_config();
-        let counts: Vec<u32> = self.active().groups.iter().map(|g| g.count).collect();
-        let error = self
+        let config = worker_config(self.active());
+        let result = self
             .capture_worker
             .as_ref()
-            .and_then(|worker| worker.remove_group(group_idx, config, &counts).err());
-        if let Some(error) = error {
-            self.handle_worker_config_error(error);
+            .map_or(Ok(()), |w| w.remove_group(group_idx, config));
+        if let Err(error) = result {
+            self.stop_after_capture_error(error.to_string());
         }
-        self.worker_preset_index = self.active_idx();
     }
 
-    /// Whether the active group's counter is armed (delegates to worker).
-    pub(super) fn active_counter_is_armed(&self) -> bool {
+    /// Set the active zone's counter by hand.
+    pub(super) fn set_active_count(&mut self, count: u32) {
         let gi = self.active().active_group_index;
-        self.capture_worker
-            .as_ref()
-            .map(|w| w.is_armed(gi))
-            .unwrap_or(true)
+        self.active_mut().active_group_mut().count = count;
+        self.active_mut().count = self.active().total_count();
+        if let Some(w) = &self.capture_worker {
+            w.set_count(gi, count);
+        }
+        self.mark_dirty();
+        self.broadcast_state();
     }
 
-    /// Reset the active group's counter state (delegates to worker).
-    pub(super) fn active_counter_reset(&mut self) {
+    pub(super) fn rearm_active_counter(&mut self) {
         let gi = self.active().active_group_index;
+        self.active_mut().active_group_mut().armed = true;
         if let Some(w) = &self.capture_worker {
             w.reset_counter(gi);
         }
+        self.status = self.s().manual_rearm.into();
+        self.mark_dirty();
+        self.push_server_state();
     }
 
-    /// Reset all groups' counter states (delegates to worker).
-    pub(super) fn reset_all_counters(&mut self) {
-        if let Some(w) = &self.capture_worker {
-            w.reset_counters();
-        }
-    }
-
-    fn handle_worker_config_error(&mut self, error: std::io::Error) {
-        self.stop_capture_worker_and_reconcile();
+    fn stop_after_capture_error(&mut self, error: String) {
         self.running = false;
-        self.close_all_sessions();
+        self.stop_capture_worker_and_reconcile();
+        self.close_session();
         self.last_sample.clear();
         self.status = format!("{}: {error}", self.s().capture_error);
         self.mark_dirty();
     }
 
-    /// Build a WorkerConfig from the active preset's current state.
-    fn make_worker_config(&self) -> WorkerConfig {
-        let preset = self.active();
-        WorkerConfig {
-            groups: preset
-                .groups
-                .iter()
-                .map(|g| GroupConfig {
-                    pickers: g.pickers.iter().map(|p| (p.x, p.y, p.target)).collect(),
-                })
-                .collect(),
-            tolerance: preset.tolerance,
-            interval_ms: preset.interval_ms.max(1),
-        }
-    }
-
-    /// Ensure the background sampler worker is running, pointed at the current
-    /// source, and has an up-to-date config. Replaces the worker on source change.
-    /// Reseeds counts and drains stale events on preset switch.
-    pub(super) fn ensure_capture_worker(&mut self) {
-        let current_preset = self.active_idx();
-        let preset_changed = current_preset != self.worker_preset_index;
-
+    /// Keep one worker running on the current source with the current settings.
+    fn ensure_capture_worker(&mut self, ctx: &egui::Context) {
         let source_changed = self
             .capture_worker
             .as_ref()
-            .map(|w| w.source_changed(&self.config.capture))
-            .unwrap_or(false);
-        if preset_changed || source_changed {
+            .is_some_and(|w| w.source_changed(&self.config.capture));
+        if source_changed {
             self.stop_capture_worker_and_reconcile();
             if !self.running {
                 return;
             }
         }
-        let needs_new = self.capture_worker.is_none();
-
-        let counts: Vec<u32> = self.active().groups.iter().map(|g| g.count).collect();
-
-        if needs_new {
-            let cfg = self.make_worker_config();
-            match CaptureWorker::start(self.config.capture.clone(), cfg, &counts) {
-                Ok(worker) => {
-                    self.capture_worker = Some(worker);
-                    self.worker_preset_index = current_preset;
-                    self.worker_config_dirty = false;
-                }
-                Err(error) => {
-                    self.running = false;
-                    self.close_all_sessions();
-                    self.status = format!("{}: {error}", self.s().capture_error);
-                    self.mark_dirty();
-                }
+        let config = worker_config(self.active());
+        let result = match &self.capture_worker {
+            Some(w) if self.worker_config_dirty => w.update_config(config),
+            Some(_) => Ok(()),
+            None => {
+                let seeds: Vec<CounterSeed> = self.active().groups.iter().map(seed).collect();
+                let ctx = ctx.clone();
+                CaptureWorker::start(
+                    self.config.capture.clone(),
+                    config,
+                    &seeds,
+                    Box::new(move || ctx.request_repaint()),
+                )
+                .map(|worker| self.capture_worker = Some(worker))
             }
-        } else if let Some(w) = &self.capture_worker {
-            if preset_changed {
-                let error = w.replace_config(self.make_worker_config(), &counts).err();
-                if let Some(error) = error {
-                    self.handle_worker_config_error(error);
-                } else {
-                    self.worker_preset_index = current_preset;
-                    self.worker_config_dirty = false;
-                }
-            } else if self.worker_config_dirty {
-                if let Err(error) = w.update_config(self.make_worker_config()) {
-                    self.handle_worker_config_error(error);
-                } else {
-                    self.worker_config_dirty = false;
-                }
-            }
+        };
+        match result {
+            Ok(()) => self.worker_config_dirty = false,
+            Err(error) => self.stop_after_capture_error(error.to_string()),
         }
     }
 
     /// Drain events from the worker and apply them to app state.
-    /// This is the only place counters/counts are mutated from UI side.
     pub(super) fn tick(&mut self, ctx: &egui::Context) {
         if !self.running {
-            // Kill the worker when not sampling — avoids continuous screen capture
-            // and the spinning cursor on macOS.
-            if self.capture_worker.is_some() {
-                self.stop_capture_worker_and_reconcile();
-                self.last_sample.clear();
-            }
-            ctx.request_repaint_after(Duration::from_millis(80));
+            let downloading = matches!(
+                self.update_channel.status(),
+                UpdateStatus::Downloading { .. }
+            );
+            ctx.request_repaint_after(if downloading {
+                REPAINT_BUSY
+            } else {
+                REPAINT_IDLE
+            });
             return;
         }
+        self.ensure_capture_worker(ctx);
+        ctx.request_repaint_after(REPAINT_BUSY);
 
-        // Start/keep the worker only while actively sampling.
-        self.ensure_capture_worker();
+        let Some(worker) = &self.capture_worker else {
+            return;
+        };
+        let events = worker.drain_events();
+        let armed = worker.armed_states();
+        let samples = worker.live_samples(self.active().active_group_index);
+        self.store_live_samples(samples);
+        self.store_armed_states(&armed);
 
-        // Repaint frequently enough to drain events without perceptible lag.
-        ctx.request_repaint_after(Duration::from_millis(16));
-
-        // Update live_sample for active group display.
-        if let Some(w) = &self.capture_worker {
-            let gi = self.active().active_group_index;
-            self.last_sample = w.live_samples(gi);
-        }
-
-        // Drain events produced by the worker thread.
-        let events = self
-            .capture_worker
-            .as_ref()
-            .map(|w| w.drain_events())
-            .unwrap_or_default();
-
-        let (mut any_incremented, capture_error) = self.apply_sample_events(events);
-        if let Some(error) = capture_error {
-            let trailing_events = self
-                .capture_worker
-                .take()
-                .map(CaptureWorker::shutdown)
-                .unwrap_or_default();
-            let (trailing_incremented, trailing_error) = self.apply_sample_events(trailing_events);
-            any_incremented |= trailing_incremented;
-            self.running = false;
-            self.close_all_sessions();
-            self.last_sample.clear();
-            self.status = format!(
-                "{}: {}",
-                self.s().capture_error,
-                trailing_error.unwrap_or(error)
-            );
-            self.mark_dirty();
-        }
-
-        self.push_server_state();
+        let (any_incremented, capture_error) = self.apply_sample_events(events);
         if any_incremented {
             self.write_output_file();
         }
+        if let Some(error) = capture_error {
+            self.stop_after_capture_error(error);
+        }
+        self.push_server_state();
     }
 
-    fn apply_sample_events(&mut self, events: Vec<SampleEvent>) -> (bool, Option<String>) {
-        let (events, capture_error) = partition_capture_errors(events);
+    /// Match the samples back to the rows, skipping the pickers left out.
+    fn store_live_samples(&mut self, samples: Vec<Option<Color>>) {
+        if samples.is_empty() {
+            self.last_sample.clear();
+            return;
+        }
+        let mut samples = samples.into_iter();
+        self.last_sample = self
+            .active()
+            .active_group()
+            .pickers
+            .iter()
+            .map(|p| p.is_placed().then(|| samples.next().flatten()).flatten())
+            .collect();
+    }
+
+    fn store_armed_states(&mut self, armed: &[bool]) {
+        for (group, &armed) in self.active_mut().groups.iter_mut().zip(armed) {
+            group.armed = armed;
+        }
+    }
+
+    /// Returns whether a counter changed, and the error that ended the capture.
+    pub(super) fn apply_sample_events(
+        &mut self,
+        events: Vec<SampleEvent>,
+    ) -> (bool, Option<String>) {
         let mut any_incremented = false;
-        for evt in events {
-            match evt {
+        let mut capture_error = None;
+        for event in events {
+            match event {
                 SampleEvent::Incremented {
-                    group_idx: gi,
-                    new_count: count,
+                    group_idx,
+                    new_count,
                 } => {
-                    if gi >= self.active().groups.len() {
-                        continue;
-                    }
-                    // Sync persisted count from worker.
-                    self.active_mut().groups[gi].count = count;
-                    self.active_mut().count = self.active().total_count();
-                    let gi_str = if self.active().groups.len() > 1 {
-                        format!(" (Zone {})", gi + 1)
-                    } else {
-                        String::new()
-                    };
-                    self.status = format!("{} {count}{gi_str}", self.s().match_count);
-                    self.record_hit_group(gi, count);
-                    self.mark_dirty();
+                    self.record_encounter(group_idx, new_count);
                     any_incremented = true;
                 }
-                SampleEvent::Armed { group_idx: gi } => {
-                    if gi == self.active().active_group_index {
+                SampleEvent::Armed { group_idx } => {
+                    if group_idx == self.active().active_group_index {
                         self.status = self.s().rearmed.into();
                     }
+                    self.mark_dirty();
                 }
-                SampleEvent::CaptureError(_) => {}
+                SampleEvent::CaptureInterrupted(error) => {
+                    self.status = format!("{}: {error}", self.s().capture_interrupted);
+                }
+                SampleEvent::CaptureResumed => {
+                    self.status = self.s().capture_resumed.into();
+                }
+                SampleEvent::CaptureError(error) => capture_error = Some(error),
             }
         }
         (any_incremented, capture_error)
     }
 
+    fn record_encounter(&mut self, group_idx: usize, count: u32) {
+        let Some(group) = self.active_mut().groups.get_mut(group_idx) else {
+            return;
+        };
+        group.count = count;
+        let zone = group.name.clone();
+        self.active_mut().count = self.active().total_count();
+        self.status = if self.active().groups.len() > 1 {
+            format!("{} {count} ({zone})", self.s().match_count)
+        } else {
+            format!("{} {count}", self.s().match_count)
+        };
+        self.record_hit_group(group_idx, count);
+        self.mark_dirty();
+    }
+
+    /// Stop the worker and record what it had already counted. Returns the
+    /// error that had ended the capture, if any.
     pub(super) fn stop_capture_worker_and_reconcile(&mut self) -> Option<String> {
-        let events = self
-            .capture_worker
-            .take()
-            .map(CaptureWorker::shutdown)
-            .unwrap_or_default();
+        let (events, armed) = self.capture_worker.take()?.shutdown();
+        self.store_armed_states(&armed);
         let (any_incremented, capture_error) = self.apply_sample_events(events);
         if let Some(error) = &capture_error {
             self.running = false;
-            self.close_all_sessions();
+            self.close_session();
             self.status = format!("{}: {error}", self.s().capture_error);
             self.mark_dirty();
         }
