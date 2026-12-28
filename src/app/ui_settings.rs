@@ -23,8 +23,8 @@ impl ShinyApp {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| self.render_server_address(ui));
             }
-            if let Some(error) = &self.server_error {
-                ui.colored_label(BAD, error);
+            if let Some(notice) = self.server_notice() {
+                ui.colored_label(BAD, notice);
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| self.render_file_output(ui));

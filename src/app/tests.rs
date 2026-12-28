@@ -244,7 +244,7 @@ fn the_output_file_is_written_once_a_path_is_chosen() {
 }
 
 #[test]
-fn a_busy_port_is_reported_without_switching_the_overlay_off() {
+fn a_busy_port_is_reported_then_retried_while_the_overlay_is_on() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut app = app();
     app.config.server_enabled = true;
@@ -255,10 +255,33 @@ fn a_busy_port_is_reported_without_switching_the_overlay_off() {
     assert!(app.server_error.is_some());
     assert!(app.config.server_enabled);
 
+    assert!(app.server_notice().unwrap().contains(app.s().server_retry));
+
     drop(taken);
-    app.server_error = None;
+    app.ensure_server();
+    assert!(app.server.is_none(), "retried without waiting");
+
+    app.next_server_try_at = Instant::now();
     app.ensure_server();
     assert!(app.server.is_some());
+    assert_eq!(app.server_notice(), None);
+}
+
+#[test]
+fn a_busy_port_is_not_retried_once_the_overlay_is_off() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut app = app();
+    app.config.server_enabled = true;
+    app.config.server_port = taken.local_addr().unwrap().port();
+    app.ensure_server();
+    drop(taken);
+
+    app.config.server_enabled = false;
+    app.next_server_try_at = Instant::now();
+    app.ensure_server();
+
+    assert!(app.server.is_none());
+    assert_eq!(app.server_notice(), None);
 }
 
 struct AccessNode {
