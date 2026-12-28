@@ -151,6 +151,7 @@ pub(super) const EN: Strings = Strings {
     confirm_clear_log_title: "Clear the journal?",
     confirm_clear_log_msg: "Every note and saved count in the journal, for all presets, will be lost permanently.",
     server_enabled: "Enabled",
+    server_retry: "Trying again every",
     target_color: "Target color",
     hex_code: "Hex code",
     text_file: "Text file",

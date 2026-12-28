@@ -151,6 +151,7 @@ pub(super) const FR: Strings = Strings {
     confirm_clear_log_title: "Vider le journal ?",
     confirm_clear_log_msg: "Toutes les notes et tous les compteurs enregistrés dans le journal, pour tous les préréglages, seront perdus définitivement.",
     server_enabled: "Activé",
+    server_retry: "Nouvel essai automatique toutes les",
     target_color: "Couleur cible",
     hex_code: "Code hexa",
     text_file: "Fichier texte",

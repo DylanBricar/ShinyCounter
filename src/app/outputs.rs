@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 const SAVE_EVERY: Duration = Duration::from_millis(750);
 /// A full disk or a lost network drive will not recover in milliseconds.
 const SAVE_RETRY_EVERY: Duration = Duration::from_secs(5);
+/// The program holding the port may close at any time.
+const SERVER_RETRY_EVERY: Duration = Duration::from_secs(5);
 
 impl ShinyApp {
     pub(super) fn flush_save(&mut self) {
@@ -95,9 +97,8 @@ impl ShinyApp {
 
     pub(super) fn ensure_server(&mut self) {
         if !self.config.server_enabled {
-            if self.server.is_some() {
-                self.server = None;
-            }
+            self.server = None;
+            self.server_error = None;
             return;
         }
         let needs_restart = self
@@ -108,8 +109,7 @@ impl ShinyApp {
         if !needs_restart {
             return;
         }
-        // Tried again when the user changes the setting, or at the next launch.
-        if self.server_error.is_some() {
+        if self.server_error.is_some() && Instant::now() < self.next_server_try_at {
             return;
         }
         self.server = None;
@@ -126,7 +126,15 @@ impl ShinyApp {
             }
             Err(e) => {
                 self.server_error = Some(e.to_string());
+                self.next_server_try_at = Instant::now() + SERVER_RETRY_EVERY;
             }
         }
+    }
+
+    /// Why the overlay is not served, and that it is tried again.
+    pub(super) fn server_notice(&self) -> Option<String> {
+        let error = self.server_error.as_ref()?;
+        let every = SERVER_RETRY_EVERY.as_secs();
+        Some(format!("{error}. {} {every} s.", self.s().server_retry))
     }
 }

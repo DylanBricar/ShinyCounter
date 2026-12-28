@@ -163,6 +163,7 @@ pub struct Strings {
     pub confirm_clear_log_title: &'static str,
     pub confirm_clear_log_msg: &'static str,
     pub server_enabled: &'static str,
+    pub server_retry: &'static str,
     pub target_color: &'static str,
     pub hex_code: &'static str,
     pub text_file: &'static str,
