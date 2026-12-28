@@ -192,6 +192,18 @@ fn a_failed_save_stays_pending_and_visible_then_recovers() {
 }
 
 #[test]
+fn a_damaged_config_is_replaced_without_waiting_for_a_change() {
+    let app = ShinyApp::with_config(LoadOutcome {
+        config: Config::default(),
+        warning: Some(LoadWarning::StartedEmpty {
+            damaged_copy: PathBuf::from("copy"),
+        }),
+        save_path: None,
+    });
+    assert!(app.dirty);
+}
+
+#[test]
 fn an_unreadable_config_is_announced_until_the_app_closes() {
     let mut app = ShinyApp::with_config(LoadOutcome {
         config: Config::default(),

@@ -176,6 +176,8 @@ impl ShinyApp {
             update_auto_opened_for: None,
             update_auto_initiated: false,
         };
+        // Replace a damaged file now, or every launch would set it aside again.
+        app.dirty = app.load_warning.is_some();
         // Close any leftover open sessions from a previous run.
         if close_open_sessions_from_previous_run(&mut app.config) {
             app.mark_dirty();
