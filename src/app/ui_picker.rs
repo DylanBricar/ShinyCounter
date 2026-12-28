@@ -1,12 +1,22 @@
 use super::helpers::color_swatch;
 use super::state::{PickClick, PickSession, ShinyApp};
 use crate::theme::{
-    card, colored_button, ghost_button, pill, ACCENT, BORDER, SHINY, SURFACE, SURFACE_2, TEXT,
+    card, colored_button, ghost_button, icon_button, name_widget, pill, ACCENT, BORDER, SHINY,
+    SURFACE, SURFACE_2, TEXT,
 };
 use eframe::egui;
 use shiny_counter::capture::sample_color;
 use shiny_counter::types::MAX_PICKERS;
 use shiny_counter::types::MIN_PICKERS;
+
+/// Image pixel under a point of the drawn image. The right and bottom edges
+/// belong to the last pixel.
+fn image_pixel(local: egui::Vec2, scale: f32, (width, height): (u32, u32)) -> (i32, i32) {
+    let axis = |position: f32, length: u32| {
+        ((position / scale).floor() as i32).clamp(0, length.saturating_sub(1) as i32)
+    };
+    (axis(local.x, width), axis(local.y, height))
+}
 
 impl ShinyApp {
     pub(super) fn render_picking(
@@ -42,17 +52,15 @@ impl ShinyApp {
                             self.s().placed
                         ),
                         acc,
-                        acc,
                     );
                     pill(
                         ui,
                         &format!("#{} {}", session.current + 1, self.s().slot_active),
                         SHINY,
-                        SHINY,
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let acc = self.accent32();
-                        if colored_button(ui, self.s().apply_picks, acc, acc).clicked() {
+                        if colored_button(ui, self.s().apply_picks, acc).clicked() {
                             commit = true;
                         }
                         if ghost_button(ui, self.s().cancel).clicked() {
@@ -73,7 +81,7 @@ impl ShinyApp {
                             }
                         });
                         ui.add_enabled_ui(can_remove, |ui| {
-                            if ghost_button(ui, "-").clicked() {
+                            if icon_button(ui, "-", self.s().remove_last_slot, TEXT).clicked() {
                                 session.clicks.pop();
                                 if session.current >= session.clicks.len() {
                                     session.current = session.clicks.len().saturating_sub(1);
@@ -162,8 +170,8 @@ impl ShinyApp {
                                 if response.clicked() {
                                     if let Some(p) = response.interact_pointer_pos() {
                                         let local = p - rect.left_top();
-                                        let sx = (local.x / scale).round() as i32;
-                                        let sy = (local.y / scale).round() as i32;
+                                        let (sx, sy) =
+                                            image_pixel(local, scale, session.image.dimensions());
                                         let color = sample_color(&session.image, sx, sy)
                                             .unwrap_or_default();
                                         let idx = session.current.min(session.clicks.len() - 1);
@@ -250,6 +258,8 @@ impl ShinyApp {
                                             })
                                             .response;
                                         let resp = resp.interact(egui::Sense::click());
+                                        let name = format!("{} {}", self.s().slots, i + 1);
+                                        name_widget(&resp, egui::Role::Button, &name);
                                         if resp.clicked() {
                                             session.current = i;
                                         }
@@ -271,5 +281,19 @@ impl ShinyApp {
             self.status = self.s().pick_cancelled.into();
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_reads_the_pixel_under_the_pointer_up_to_the_edges() {
+        let size = (100, 50);
+        assert_eq!(image_pixel(egui::vec2(0.0, 0.0), 0.5, size), (0, 0));
+        assert_eq!(image_pixel(egui::vec2(10.4, 10.4), 0.5, size), (20, 20));
+        assert_eq!(image_pixel(egui::vec2(50.0, 25.0), 0.5, size), (99, 49));
+        assert_eq!(image_pixel(egui::vec2(-0.1, 25.1), 0.5, size), (0, 49));
     }
 }

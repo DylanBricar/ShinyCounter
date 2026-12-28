@@ -1,0 +1,280 @@
+//! Behaviour of the whole window state, without a screen, a network or the
+//! user's own config.
+
+use super::state::{PendingConfirm, ShinyApp};
+use eframe::egui;
+use shiny_counter::capture_worker::SampleEvent;
+use shiny_counter::i18n::Lang;
+use shiny_counter::storage::{LoadOutcome, LoadWarning};
+use shiny_counter::types::{Color, Config, PickerPoint, Preset};
+use std::path::PathBuf;
+use std::time::Instant;
+
+fn app_with(config: Config, save_path: Option<PathBuf>) -> ShinyApp {
+    ShinyApp::with_config(LoadOutcome {
+        config,
+        warning: None,
+        save_path,
+    })
+}
+
+fn app() -> ShinyApp {
+    app_with(Config::default(), None)
+}
+
+fn placed() -> PickerPoint {
+    PickerPoint {
+        x: 4,
+        y: 2,
+        target: Color::new(9, 9, 9),
+    }
+}
+
+fn encounter(new_count: u32) -> SampleEvent {
+    SampleEvent::Incremented {
+        group_idx: 0,
+        new_count,
+    }
+}
+
+fn scratch_file(label: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("shiny-counter-app-{label}-{}", std::process::id()))
+}
+
+#[test]
+fn watching_needs_a_placed_picker() {
+    let mut app = app();
+    app.start_watching();
+    assert!(!app.running);
+    assert_eq!(app.status, app.s().place_pickers_first);
+
+    app.active_mut().groups[0].pickers[0] = placed();
+    app.start_watching();
+    assert!(app.running);
+    assert!(app.active().groups[0].sessions[0].is_open());
+}
+
+#[test]
+fn encounters_around_a_capture_error_are_all_recorded() {
+    let mut app = app();
+
+    let (changed, error) = app.apply_sample_events(vec![
+        encounter(1),
+        SampleEvent::CaptureError("lost source".into()),
+        encounter(2),
+    ]);
+
+    assert!(changed);
+    assert_eq!(error.as_deref(), Some("lost source"));
+    assert_eq!(app.active().total_count(), 2);
+    assert_eq!(app.active().groups[0].sessions[0].hits.len(), 2);
+}
+
+#[test]
+fn a_temporary_capture_problem_keeps_watching() {
+    let mut app = app();
+    app.active_mut().groups[0].pickers[0] = placed();
+    app.start_watching();
+
+    let (_, error) = app.apply_sample_events(vec![SampleEvent::CaptureInterrupted("gone".into())]);
+
+    assert_eq!(error, None);
+    assert!(app.running);
+    assert!(app.status.contains("gone"));
+}
+
+#[test]
+fn switching_preset_refreshes_every_field_tied_to_it() {
+    let mut config = Config::default();
+    config.presets.push(Preset::new("Wailord"));
+    config.presets[1].output_file = Some(PathBuf::from("wailord.txt"));
+    let mut app = app_with(config, None);
+    app.expanded_sessions.insert(0);
+
+    app.switch_preset(1);
+
+    assert_eq!(app.rename_buf, "Wailord");
+    assert_eq!(app.output_buf, "wailord.txt");
+    assert!(app.expanded_sessions.is_empty());
+
+    app.rename_buf = "  Ho-Oh ".into();
+    app.rename_active_preset();
+    assert_eq!(app.config.presets[0].name, "Default");
+    assert_eq!(app.config.presets[1].name, "Ho-Oh");
+
+    app.rename_buf = " ".into();
+    app.rename_active_preset();
+    assert_eq!(app.config.presets[1].name, "Ho-Oh");
+    assert_eq!(app.rename_buf, "Ho-Oh");
+}
+
+#[test]
+fn a_new_zone_never_reuses_a_name_in_use() {
+    let mut app = app();
+    app.add_zone();
+    app.add_zone();
+    app.pending_confirm = PendingConfirm::DeleteGroup(1);
+    app.apply_confirmed();
+    app.add_zone();
+
+    let names: Vec<&str> = app
+        .active()
+        .groups
+        .iter()
+        .map(|g| g.name.as_str())
+        .collect();
+    assert_eq!(names, ["Zone 1", "Zone 3", "Zone 2"]);
+}
+
+#[test]
+fn restoring_a_journal_count_gives_back_the_total_and_stays_reversible() {
+    let mut app = app();
+    app.add_zone();
+    app.active_mut().groups[0].count = 100;
+    app.active_mut().groups[1].count = 20;
+    app.add_log("before".into());
+    app.set_active_count(50);
+
+    app.restore_count(0);
+
+    assert_eq!(app.active().total_count(), 120);
+    assert_eq!(app.active().groups[0].count, 100);
+    assert_eq!(app.config.log[0].count_at_event, 150);
+}
+
+#[test]
+fn resetting_clears_every_zone_and_rearms_it() {
+    let mut app = app();
+    app.add_zone();
+    for group in &mut app.active_mut().groups {
+        group.count = 5;
+        group.armed = false;
+    }
+    app.pending_confirm = PendingConfirm::ResetCounter;
+    app.apply_confirmed();
+
+    assert_eq!(app.active().total_count(), 0);
+    assert!(app.active().groups.iter().all(|g| g.armed));
+}
+
+#[test]
+fn rearming_works_while_stopped() {
+    let mut app = app();
+    app.active_mut().groups[0].armed = false;
+    app.rearm_active_counter();
+    assert!(app.active().groups[0].armed);
+}
+
+#[test]
+fn a_failed_save_stays_pending_and_visible_then_recovers() {
+    let path = scratch_file("save");
+    // A directory in the way of the temporary file makes the save fail.
+    let blocker = path.with_extension("tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+    let mut app = app_with(Config::default(), Some(path.clone()));
+    app.set_active_count(7);
+
+    app.flush_save();
+    assert!(app.dirty);
+    assert!(app.storage_notice().is_some());
+
+    std::fs::remove_dir(&blocker).unwrap();
+    app.flush_save();
+    assert!(app.dirty, "retried without waiting");
+
+    app.next_save_at = Instant::now();
+    app.flush_save();
+    assert!(!app.dirty);
+    assert_eq!(app.storage_notice(), None);
+    let saved: Config = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.presets[0].groups[0].count, 7);
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn an_unreadable_config_is_announced_until_the_app_closes() {
+    let mut app = ShinyApp::with_config(LoadOutcome {
+        config: Config::default(),
+        warning: Some(LoadWarning::SavingDisabled {
+            reason: "denied".into(),
+        }),
+        save_path: None,
+    });
+    app.set_active_count(1);
+    app.flush_save();
+    assert!(app.storage_notice().unwrap().contains("denied"));
+}
+
+#[test]
+fn the_output_file_is_written_once_a_path_is_chosen() {
+    let path = scratch_file("output");
+    let mut app = app();
+    app.active_mut().output_file_enabled = true;
+    app.set_active_count(12);
+
+    app.set_output_file(Some(path.clone()));
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "12\n");
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// Names of the interactive elements a screen reader is given.
+fn accessible_buttons(app: &mut ShinyApp) -> Vec<Option<String>> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut frame = || {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1180.0, 4000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            app.render_idle(&ctx, ui);
+            app.render_confirm_modal(&ctx);
+        });
+        output.textures_delta.clear();
+        output
+    };
+    // A dialog is only measured on its first frame.
+    frame();
+    let mut output = frame();
+    let update = output.platform_output.accesskit_update.take();
+    update
+        .expect("accessibility is on")
+        .nodes
+        .into_iter()
+        .filter(|(_, node)| node.role() == egui::accesskit::Role::Button)
+        .map(|(_, node)| node.label().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn every_button_has_a_name_a_screen_reader_can_say() {
+    for lang in [Lang::Fr, Lang::En] {
+        let mut app = app();
+        app.config.language = lang;
+        app.show_settings = true;
+        app.show_history = true;
+        app.add_zone();
+        app.add_log("note".into());
+        app.open_session();
+        app.pending_confirm = PendingConfirm::ClearLog;
+
+        let buttons = accessible_buttons(&mut app);
+
+        assert!(buttons.len() > 20, "{buttons:?}");
+        for name in &buttons {
+            let name = name.as_deref().unwrap_or_default();
+            assert!(name.chars().count() > 1, "unnamed button in {buttons:?}");
+        }
+        for expected in [app.s().delete_entry, app.s().restore_count, app.s().cancel] {
+            assert!(
+                buttons.iter().flatten().any(|name| name == expected),
+                "{expected} missing from {buttons:?}"
+            );
+        }
+    }
+}

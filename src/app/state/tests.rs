@@ -1,7 +1,5 @@
 use super::*;
-use crate::app::sampling::partition_capture_errors;
 use crate::app::sessions::{close_sessions, open_group_session, open_sessions};
-use shiny_counter::capture_worker::SampleEvent;
 use shiny_counter::types::{HitRecord, PickerGroup, SessionRecord};
 
 #[test]
@@ -127,36 +125,5 @@ fn removing_zones_keeps_the_same_logical_zone_selected() {
             preset.active_group_index, expected,
             "active={active}, removed={removed}"
         );
-    }
-}
-
-#[test]
-fn capture_error_partition_keeps_increments_before_and_after_the_error() {
-    for events in [
-        vec![
-            SampleEvent::Incremented {
-                group_idx: 0,
-                new_count: 1,
-            },
-            SampleEvent::CaptureError("lost source".into()),
-        ],
-        vec![
-            SampleEvent::CaptureError("lost source".into()),
-            SampleEvent::Incremented {
-                group_idx: 0,
-                new_count: 1,
-            },
-        ],
-    ] {
-        let (events, error) = partition_capture_errors(events);
-
-        assert_eq!(error.as_deref(), Some("lost source"));
-        assert!(matches!(
-            events.as_slice(),
-            [SampleEvent::Incremented {
-                group_idx: 0,
-                new_count: 1
-            }]
-        ));
     }
 }

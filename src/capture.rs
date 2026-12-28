@@ -3,86 +3,73 @@ use anyhow::{anyhow, Result};
 use image::RgbaImage;
 use xcap::{Monitor, Window};
 
+/// A monitor or window offered in the source list. The UI builds its label.
 #[derive(Debug, Clone)]
 pub struct SourceInfo {
     pub source: CaptureSource,
-    pub label: String,
-    pub short_label: String,
+    /// Pixel size reported by the OS; zero for windows.
+    pub size: (u32, u32),
 }
 
 pub fn list_sources() -> Vec<SourceInfo> {
-    let mut out = Vec::new();
-    if let Ok(monitors) = Monitor::all() {
-        for (i, m) in monitors.iter().enumerate() {
-            let name = m.name().unwrap_or_else(|_| format!("monitor {i}"));
-            let w = m.width().unwrap_or(0);
-            let h = m.height().unwrap_or(0);
-            let label = format!("[Écran {i}] {name} - {w}x{h}");
-            let short_label = format!("Écran {i} ({w}x{h})");
-            out.push(SourceInfo {
-                source: CaptureSource::Monitor { index: i },
-                label,
-                short_label,
-            });
+    let monitors = Monitor::all().unwrap_or_default();
+    let windows = Window::all().unwrap_or_default();
+    let monitors = monitors.iter().enumerate().map(|(index, m)| SourceInfo {
+        source: CaptureSource::Monitor {
+            index,
+            name: m.name().unwrap_or_default(),
+        },
+        size: (m.width().unwrap_or(0), m.height().unwrap_or(0)),
+    });
+    let windows = windows.iter().filter_map(|w| {
+        let title = w.title().unwrap_or_default();
+        if title.trim().is_empty() || w.is_minimized().unwrap_or(false) {
+            return None;
         }
-    }
-    if let Ok(windows) = Window::all() {
-        for w in windows {
-            if w.is_minimized().unwrap_or(false) {
-                continue;
-            }
-            let title = w.title().unwrap_or_default();
-            if title.trim().is_empty() {
-                continue;
-            }
-            let app = w.app_name().unwrap_or_default();
-            let id = w.id().unwrap_or(0);
-            let label = format!("[Fenêtre] {app} - {}", truncate(&title, 60));
-            let short_label = if !app.trim().is_empty() {
-                format!("Fenêtre: {}", truncate(&app, 22))
-            } else {
-                format!("Fenêtre: {}", truncate(&title, 22))
-            };
-            out.push(SourceInfo {
-                source: CaptureSource::Window { id, title, app },
-                label,
-                short_label,
-            });
-        }
-    }
-    out
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let cut: String = s.chars().take(max - 1).collect();
-        format!("{cut}...")
-    }
+        Some(SourceInfo {
+            source: CaptureSource::Window {
+                id: w.id().ok()?,
+                title,
+                app: w.app_name().unwrap_or_default(),
+            },
+            size: (0, 0),
+        })
+    });
+    monitors.chain(windows).collect()
 }
 
 /// Full-screen capture — used only for the picker UI (one-shot, not hot path).
 pub fn capture(source: &CaptureSource) -> Result<RgbaImage> {
     match source {
-        CaptureSource::Monitor { index } => capture_monitor(*index),
+        CaptureSource::Monitor { index, name } => Ok(find_monitor(*index, name)?.capture_image()?),
         CaptureSource::Window { id, title, app } => capture_window(*id, title, app),
     }
 }
 
-pub fn capture_monitor(index: usize) -> Result<RgbaImage> {
-    let monitors = Monitor::all()?;
-    if monitors.is_empty() {
-        return Err(anyhow!("no monitors detected"));
-    }
-    let mon = monitors
-        .get(index)
-        .or_else(|| monitors.first())
-        .ok_or_else(|| anyhow!("monitor {index} not available"))?;
-    Ok(mon.capture_image()?)
+/// Find the configured monitor. Falling back to another one would silently
+/// watch the wrong picture, so a missing monitor is an error.
+fn find_monitor(index: usize, name: &str) -> Result<Monitor> {
+    let mut monitors = Monitor::all()?;
+    let names: Vec<String> = monitors
+        .iter()
+        .map(|m| m.name().unwrap_or_default())
+        .collect();
+    let position = monitor_position(&names, index, name)
+        .ok_or_else(|| anyhow!("monitor {index} ({name}) not available"))?;
+    Ok(monitors.swap_remove(position))
 }
 
-pub fn capture_window(id: u32, title_hint: &str, app_hint: &str) -> Result<RgbaImage> {
+fn monitor_position(names: &[String], index: usize, name: &str) -> Option<usize> {
+    if name.is_empty() || names.get(index).is_some_and(|n| n == name) {
+        return (index < names.len()).then_some(index);
+    }
+    // The order changed: accept the saved monitor only if it is unambiguous.
+    let mut matches = (0..names.len()).filter(|&i| names[i] == name);
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+fn capture_window(id: u32, title_hint: &str, app_hint: &str) -> Result<RgbaImage> {
     let windows = Window::all()?;
     let resolved = windows
         .iter()
@@ -124,83 +111,103 @@ impl SamplingFrame {
     }
 }
 
-/// Capture only the smallest monitor rectangle containing all valid picker
-/// coordinates. Windows without partial-capture support and macOS Retina
-/// displays use the complete frame to preserve screenshot pixel coordinates.
+/// Capture what the pickers need: on a monitor, the smallest rectangle that
+/// contains them when the platform allows it, otherwise the complete frame.
 pub(crate) fn capture_for_sampling<I>(source: &CaptureSource, points: I) -> Result<SamplingFrame>
 where
     I: IntoIterator<Item = (i32, i32)>,
 {
-    match source {
-        CaptureSource::Monitor { index } => {
-            let monitors = Monitor::all()?;
-            let mon = monitors
-                .get(*index)
-                .or_else(|| monitors.first())
-                .ok_or_else(|| anyhow!("monitor {index} not available"))?;
-            // On macOS, xcap reports monitor bounds in logical points while
-            // the screenshot can contain Retina-resolution pixels. Picker
-            // coordinates are screenshot pixels, so cropping without an
-            // explicit scale conversion would sample the wrong location.
-            #[cfg(target_os = "macos")]
-            {
-                let _ = points;
-                Ok(SamplingFrame {
-                    image: mon.capture_image()?,
-                    origin_x: 0,
-                    origin_y: 0,
-                })
+    let image = match source {
+        CaptureSource::Monitor { index, name } => {
+            let monitor = find_monitor(*index, name)?;
+            if let Some(frame) = capture_cropped(&monitor, points)? {
+                return Ok(frame);
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let width = mon.width()?;
-                let height = mon.height()?;
-                let Some((x, y, region_width, region_height)) =
-                    sampling_bounds(points, width, height)
-                else {
-                    return Ok(SamplingFrame {
-                        image: RgbaImage::new(0, 0),
-                        origin_x: 0,
-                        origin_y: 0,
-                    });
-                };
-                Ok(SamplingFrame {
-                    image: mon.capture_region(x, y, region_width, region_height)?,
-                    origin_x: x as i32,
-                    origin_y: y as i32,
-                })
-            }
+            monitor.capture_image()?
         }
-        CaptureSource::Window { id, title, app } => Ok(SamplingFrame {
-            image: capture_window(*id, title, app)?,
-            origin_x: 0,
-            origin_y: 0,
-        }),
-    }
+        CaptureSource::Window { id, title, app } => capture_window(*id, title, app)?,
+    };
+    Ok(SamplingFrame {
+        image,
+        origin_x: 0,
+        origin_y: 0,
+    })
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
-fn sampling_bounds<I>(points: I, width: u32, height: u32) -> Option<(u32, u32, u32, u32)>
+/// `None` when a partial capture would not share the pixel coordinates of the
+/// full screenshot the pickers were placed on.
+fn capture_cropped<I>(monitor: &Monitor, points: I) -> Result<Option<SamplingFrame>>
 where
     I: IntoIterator<Item = (i32, i32)>,
 {
-    let mut bounds: Option<(u32, u32, u32, u32)> = None;
-    for (x, y) in points {
-        if x < 0 || y < 0 {
-            continue;
-        }
-        let (x, y) = (x as u32, y as u32);
-        if x >= width || y >= height {
-            continue;
-        }
-        bounds = Some(match bounds {
-            Some((min_x, min_y, max_x, max_y)) => {
-                (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y))
-            }
-            None => (x, y, x, y),
-        });
+    let Some(scale) = region_scale(monitor)? else {
+        return Ok(None);
+    };
+    let (width, height) = (monitor.width()?, monitor.height()?);
+    let Some((x, y, w, h)) = sampling_bounds(points, width, height, scale) else {
+        // Every picker is outside the monitor: nothing to read.
+        return Ok(Some(SamplingFrame {
+            image: RgbaImage::new(0, 0),
+            origin_x: 0,
+            origin_y: 0,
+        }));
+    };
+    let image = monitor.capture_region(x, y, w, h)?;
+    if image.dimensions() != (w * scale, h * scale) {
+        return Ok(None);
     }
-    bounds.map(|(min_x, min_y, max_x, max_y)| (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
+    Ok(Some(SamplingFrame {
+        image,
+        origin_x: (x * scale) as i32,
+        origin_y: (y * scale) as i32,
+    }))
+}
+
+/// Screenshot pixels per region unit, or `None` when regions are unusable.
+#[cfg(target_os = "windows")]
+fn region_scale(_monitor: &Monitor) -> Result<Option<u32>> {
+    Ok(Some(1))
+}
+
+/// macOS regions are in points while screenshots are in Retina pixels.
+#[cfg(target_os = "macos")]
+fn region_scale(monitor: &Monitor) -> Result<Option<u32>> {
+    let scale = monitor.scale_factor()?;
+    Ok((scale >= 1.0 && scale.fract() == 0.0).then_some(scale as u32))
+}
+
+/// On Linux, `xcap` divides the monitor size by the scale factor but not the
+/// region, and its Wayland region ignores which monitor was asked for.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn region_scale(monitor: &Monitor) -> Result<Option<u32>> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland");
+    Ok((!is_wayland && monitor.scale_factor()? == 1.0).then_some(1))
+}
+
+/// Smallest region containing the valid points, in region units. `points` are
+/// screenshot pixels; `width` and `height` are the monitor size in region units.
+fn sampling_bounds<I>(
+    points: I,
+    width: u32,
+    height: u32,
+    scale: u32,
+) -> Option<(u32, u32, u32, u32)>
+where
+    I: IntoIterator<Item = (i32, i32)>,
+{
+    let (min_x, min_y, max_x, max_y) = points
+        .into_iter()
+        .filter_map(|(x, y)| {
+            Some((
+                u32::try_from(x).ok()? / scale,
+                u32::try_from(y).ok()? / scale,
+            ))
+        })
+        .filter(|&(x, y)| x < width && y < height)
+        .map(|(x, y)| (x, y, x, y))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+    Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
 }
 
 fn field_matches<E>(value: Result<String, E>, hint: &str) -> bool {
@@ -247,10 +254,38 @@ mod tests {
     #[test]
     fn sampling_bounds_crop_to_valid_picker_coordinates() {
         assert_eq!(
-            sampling_bounds([(-1, 0), (7, 8), (2, 3), (20, 2)], 10, 10),
+            sampling_bounds([(-1, 0), (7, 8), (2, 3), (20, 2)], 10, 10, 1),
             Some((2, 3, 6, 6))
         );
-        assert_eq!(sampling_bounds([(-1, 0), (10, 2)], 10, 10), None);
+        assert_eq!(sampling_bounds([(-1, 0), (10, 2)], 10, 10, 1), None);
+    }
+
+    #[test]
+    fn sampling_bounds_convert_retina_pixels_to_points() {
+        // Pixels (5, 7) and (19, 19) on a 10x10-point display at 2x.
+        assert_eq!(
+            sampling_bounds([(5, 7), (19, 19)], 10, 10, 2),
+            Some((2, 3, 8, 7))
+        );
+        assert_eq!(sampling_bounds([(20, 0)], 10, 10, 2), None);
+    }
+
+    #[test]
+    fn a_missing_monitor_is_never_replaced_by_another() {
+        let names = ["A".to_string(), "B".to_string()];
+        assert_eq!(monitor_position(&names, 1, "B"), Some(1));
+        assert_eq!(monitor_position(&names, 1, ""), Some(1));
+        assert_eq!(monitor_position(&names, 2, ""), None);
+        assert_eq!(monitor_position(&names, 0, "C"), None);
+    }
+
+    #[test]
+    fn a_reordered_monitor_is_found_by_name_only_when_unambiguous() {
+        let swapped = ["B".to_string(), "A".to_string()];
+        assert_eq!(monitor_position(&swapped, 0, "A"), Some(1));
+        let twins = ["B".to_string(), "A".to_string(), "A".to_string()];
+        assert_eq!(monitor_position(&twins, 0, "A"), None);
+        assert_eq!(monitor_position(&twins, 2, "A"), Some(2));
     }
 
     #[test]

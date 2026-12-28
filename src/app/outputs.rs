@@ -1,23 +1,51 @@
-use super::helpers::write_atomic;
+use super::helpers::write_text_file;
 use super::state::ShinyApp;
 use shiny_counter::server::CounterServer;
-use shiny_counter::storage;
+use shiny_counter::storage::{self, LoadWarning};
 use std::time::{Duration, Instant};
+
+const SAVE_EVERY: Duration = Duration::from_millis(750);
+/// A full disk or a lost network drive will not recover in milliseconds.
+const SAVE_RETRY_EVERY: Duration = Duration::from_secs(5);
 
 impl ShinyApp {
     pub(super) fn flush_save(&mut self) {
-        if !self.dirty {
+        if !self.dirty || Instant::now() < self.next_save_at {
             return;
         }
-        if self.last_save.elapsed() < Duration::from_millis(750) {
-            return;
+        let saved = self.save_now();
+        self.dirty = !saved;
+        self.next_save_at = Instant::now() + if saved { SAVE_EVERY } else { SAVE_RETRY_EVERY };
+    }
+
+    /// Returns false when the data is still only in memory.
+    pub(super) fn save_now(&mut self) -> bool {
+        let Some(path) = &self.save_path else {
+            // Already announced by the load warning.
+            return true;
+        };
+        self.save_error = storage::save(&self.config, path)
+            .err()
+            .map(|e| format!("{e:#}"));
+        self.save_error.is_none()
+    }
+
+    /// The message that must stay visible until the problem is gone.
+    pub(super) fn storage_notice(&self) -> Option<String> {
+        if let Some(error) = &self.save_error {
+            return Some(format!("{}: {error}", self.s().save_failed));
         }
-        if let Err(e) = storage::save(&self.config) {
-            self.status = format!("{}: {e}", self.s().save_failed);
-            return;
-        }
-        self.dirty = false;
-        self.last_save = Instant::now();
+        Some(match self.load_warning.as_ref()? {
+            LoadWarning::RestoredPrevious { damaged_copy } => {
+                format!("{} {}", self.s().config_restored, damaged_copy.display())
+            }
+            LoadWarning::StartedEmpty { damaged_copy } => {
+                format!("{} {}", self.s().config_reset, damaged_copy.display())
+            }
+            LoadWarning::SavingDisabled { reason } => {
+                format!("{} {reason}", self.s().saving_disabled)
+            }
+        })
     }
 
     /// Push the current active preset's state to the HTTP overlay server and
@@ -35,7 +63,7 @@ impl ShinyApp {
             s.update(
                 self.active().total_count(),
                 self.active().name.clone(),
-                self.active_counter_is_armed(),
+                self.active().active_group().armed,
                 self.config.server_styled,
             );
         }
@@ -59,7 +87,7 @@ impl ShinyApp {
         // Trailing newline so naive line-oriented readers (some OBS variants,
         // tail -f, etc.) treat the file as a complete record.
         let content = format!("{count}\n");
-        if let Err(e) = write_atomic(&path, content.as_bytes()) {
+        if let Err(e) = write_text_file(&path, &content) {
             self.status = format!("{}: {e}", self.s().file_output_error);
         }
     }
@@ -86,7 +114,7 @@ impl ShinyApp {
                 s.update(
                     self.active().total_count(),
                     self.active().name.clone(),
-                    self.active_counter_is_armed(),
+                    self.active().active_group().armed,
                     self.config.server_styled,
                 );
                 self.server = Some(s);
