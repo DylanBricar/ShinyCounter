@@ -49,15 +49,40 @@ fn round_trip_json() {
 }
 
 #[test]
-fn a_missing_config_starts_empty_even_when_an_older_copy_exists() {
-    let dir = TestDir::new("missing");
-    save(&config_named("Old"), &previous_path(&dir.config())).unwrap();
+fn a_first_launch_starts_empty_without_a_notice() {
+    let dir = TestDir::new("first");
 
     let loaded = load_from_path(dir.config());
 
     assert_eq!(loaded.config.presets[0].name, "Default");
     assert_eq!(loaded.warning, None);
     assert_eq!(loaded.save_path, Some(dir.config()));
+}
+
+#[test]
+fn a_missing_config_is_restored_from_the_last_good_launch() {
+    let dir = TestDir::new("missing");
+    save(&config_named("Old"), &previous_path(&dir.config())).unwrap();
+
+    let loaded = load_from_path(dir.config());
+
+    assert_eq!(loaded.config.presets[0].name, "Old");
+    assert_eq!(loaded.config.presets[0].groups[0].count, 4_096);
+    assert_eq!(loaded.warning, Some(LoadWarning::RestoredMissing));
+    assert_eq!(loaded.save_path, Some(dir.config()));
+}
+
+#[test]
+fn a_damaged_copy_left_alone_is_kept_aside() {
+    let dir = TestDir::new("missing-damaged");
+    std::fs::write(previous_path(&dir.config()), b"{ broken").unwrap();
+
+    let loaded = load_from_path(dir.config());
+
+    let Some(LoadWarning::StartedEmpty { damaged_copy }) = loaded.warning else {
+        panic!("the damaged copy must be announced");
+    };
+    assert_eq!(std::fs::read(damaged_copy).unwrap(), b"{ broken");
 }
 
 #[test]
