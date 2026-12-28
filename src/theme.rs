@@ -203,11 +203,6 @@ fn contrast_text(bg: egui::Color32) -> egui::Color32 {
     }
 }
 
-#[allow(dead_code)]
-pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    colored_button(ui, label, ACCENT, ACCENT_HOT)
-}
-
 pub fn colored_button(
     ui: &mut egui::Ui,
     label: &str,
@@ -235,23 +230,6 @@ pub fn ghost_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let btn = egui::Button::new(text)
         .fill(SURFACE_2)
         .stroke(egui::Stroke::new(1.0, BORDER))
-        .corner_radius(egui::CornerRadius::same(10))
-        .min_size(egui::vec2(0.0, 32.0));
-    let resp = ui.add(btn);
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp
-}
-
-#[allow(dead_code)]
-pub fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let text = egui::RichText::new(label)
-        .color(egui::Color32::WHITE)
-        .size(14.0);
-    let btn = egui::Button::new(text)
-        .fill(BAD.linear_multiply(0.85))
-        .stroke(egui::Stroke::new(1.0, BAD))
         .corner_radius(egui::CornerRadius::same(10))
         .min_size(egui::vec2(0.0, 32.0));
     let resp = ui.add(btn);
