@@ -209,9 +209,23 @@ impl CaptureWorker {
             .retain(|event| !matches!(event, SampleEvent::Armed { group_idx } if *group_idx == gi));
     }
 
-    pub fn set_count(&self, gi: usize, value: u32) {
-        self.invalidate_in_flight_sample();
-        self.shared.runtime.lock().set_count(gi, value);
+    /// Change a count by hand. Returns the events that came before the change,
+    /// to apply first, and the new count. Both locks are held so no encounter
+    /// can land in between.
+    pub fn edit_count(
+        &self,
+        gi: usize,
+        edit: impl FnOnce(u32) -> u32,
+    ) -> (Vec<SampleEvent>, Option<u32>) {
+        let mut versioned = self.shared.config.lock();
+        let mut runtime = self.shared.runtime.lock();
+        versioned.revision = versioned.revision.wrapping_add(1);
+        let count = runtime.counts.get_mut(gi).map(|count| {
+            *count = edit(*count);
+            *count
+        });
+        self.wake_worker();
+        (std::mem::take(&mut runtime.events), count)
     }
 
     pub fn drain_events(&self) -> Vec<SampleEvent> {

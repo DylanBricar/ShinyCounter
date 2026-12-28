@@ -124,14 +124,46 @@ impl ShinyApp {
 
     /// Set the active zone's counter by hand.
     pub(super) fn set_active_count(&mut self, count: u32) {
+        self.edit_active_count(|_| count);
+    }
+
+    /// Change the active zone's counter by hand, from its latest value.
+    pub(super) fn edit_active_count(&mut self, edit: impl FnOnce(u32) -> u32) {
         let gi = self.active().active_group_index;
-        self.active_mut().active_group_mut().count = count;
-        self.active_mut().count = self.active().total_count();
-        if let Some(w) = &self.capture_worker {
-            w.set_count(gi, count);
+        let (events, count) = match &self.capture_worker {
+            Some(w) => w.edit_count(gi, edit),
+            None => (Vec::new(), Some(edit(self.active().active_group().count))),
+        };
+        self.apply_manual_count(events, count);
+    }
+
+    /// `events` came before the manual change, so they are recorded first.
+    pub(super) fn apply_manual_count(&mut self, events: Vec<SampleEvent>, count: Option<u32>) {
+        let (_, capture_error) = self.apply_sample_events(events);
+        if let Some(count) = count {
+            self.active_mut().active_group_mut().count = count;
+            self.active_mut().count = self.active().total_count();
+        }
+        if let Some(error) = capture_error {
+            self.stop_after_capture_error(error);
         }
         self.mark_dirty();
         self.broadcast_state();
+    }
+
+    /// Record what the worker counted since the last tick.
+    pub(super) fn apply_pending_events(&mut self) {
+        let Some(worker) = &self.capture_worker else {
+            return;
+        };
+        let events = worker.drain_events();
+        let (any_incremented, capture_error) = self.apply_sample_events(events);
+        if any_incremented {
+            self.write_output_file();
+        }
+        if let Some(error) = capture_error {
+            self.stop_after_capture_error(error);
+        }
     }
 
     pub(super) fn rearm_active_counter(&mut self) {
@@ -208,19 +240,12 @@ impl ShinyApp {
         let Some(worker) = &self.capture_worker else {
             return;
         };
-        let events = worker.drain_events();
         let armed = worker.armed_states();
         let samples = worker.live_samples(self.active().active_group_index);
         self.store_live_samples(samples);
         self.store_armed_states(&armed);
 
-        let (any_incremented, capture_error) = self.apply_sample_events(events);
-        if any_incremented {
-            self.write_output_file();
-        }
-        if let Some(error) = capture_error {
-            self.stop_after_capture_error(error);
-        }
+        self.apply_pending_events();
         self.push_server_state();
     }
 

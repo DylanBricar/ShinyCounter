@@ -68,17 +68,16 @@ impl ShinyApp {
     }
 
     fn render_manual_count(&mut self, ui: &mut egui::Ui) {
-        let count = self.active().active_group().count;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().button_padding.x = 4.0;
             let size = [(ui.available_width() - 16.0) / 3.0, 36.0];
             let button = |label| egui::Button::new(label).corner_radius(10);
             if ui.add_sized(size, button("-1")).clicked() {
-                self.set_active_count(count.saturating_sub(1));
+                self.edit_active_count(|count| count.saturating_sub(1));
             }
             if ui.add_sized(size, button("+1")).clicked() {
-                self.set_active_count(count.saturating_add(1));
+                self.edit_active_count(|count| count.saturating_add(1));
             }
             if ui.add_sized(size, button(self.s().reset)).clicked() {
                 self.pending_confirm = PendingConfirm::ResetCounter;

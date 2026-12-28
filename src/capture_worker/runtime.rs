@@ -19,19 +19,6 @@ impl RuntimeState {
         }
     }
 
-    pub(super) fn set_count(&mut self, group_idx: usize, value: u32) {
-        if let Some(slot) = self.counts.get_mut(group_idx) {
-            *slot = value;
-        }
-        self.events.retain(|event| match event {
-            SampleEvent::Incremented { group_idx: gi, .. }
-            | SampleEvent::Armed { group_idx: gi } => *gi != group_idx,
-            SampleEvent::CaptureInterrupted(_)
-            | SampleEvent::CaptureResumed
-            | SampleEvent::CaptureError(_) => true,
-        });
-    }
-
     pub(super) fn insert_group(&mut self, group_idx: usize, seed: CounterSeed) {
         self.live_samples.insert(group_idx, Vec::new());
         self.counters

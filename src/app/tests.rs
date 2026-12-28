@@ -143,6 +143,19 @@ fn restoring_a_journal_count_gives_back_the_total_and_stays_reversible() {
 }
 
 #[test]
+fn an_encounter_just_before_a_manual_change_stays_in_the_history() {
+    let mut app = app();
+    app.active_mut().groups[0].count = 5;
+
+    app.apply_manual_count(vec![encounter(6)], Some(7));
+
+    let zone = &app.active().groups[0];
+    assert_eq!(zone.count, 7);
+    assert_eq!(zone.sessions[0].hits.len(), 1);
+    assert_eq!(app.active().total_count(), 7);
+}
+
+#[test]
 fn resetting_clears_every_zone_and_rearms_it() {
     let mut app = app();
     app.add_zone();
