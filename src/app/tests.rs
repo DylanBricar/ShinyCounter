@@ -230,8 +230,13 @@ fn the_output_file_is_written_once_a_path_is_chosen() {
     std::fs::remove_file(&path).unwrap();
 }
 
+struct AccessNode {
+    node: egui::accesskit::Node,
+    focused: bool,
+}
+
 /// What a screen reader is given for a window of this height.
-fn accessible_nodes(app: &mut ShinyApp, height: f32) -> Vec<egui::accesskit::Node> {
+fn accessible_nodes(app: &mut ShinyApp, height: f32) -> Vec<AccessNode> {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut frame = || {
@@ -253,8 +258,13 @@ fn accessible_nodes(app: &mut ShinyApp, height: f32) -> Vec<egui::accesskit::Nod
     // A dialog is only measured on its first frame.
     frame();
     let update = frame().platform_output.accesskit_update.take();
-    let nodes = update.expect("accessibility is on").nodes;
-    nodes.into_iter().map(|(_, node)| node).collect()
+    let update = update.expect("accessibility is on");
+    let focus = update.focus;
+    let node = |(id, node)| AccessNode {
+        node,
+        focused: id == focus,
+    };
+    update.nodes.into_iter().map(node).collect()
 }
 
 #[test]
@@ -264,9 +274,21 @@ fn the_status_line_stays_inside_the_smallest_window() {
     let nodes = accessible_nodes(&mut app, 580.0);
     let status = nodes
         .iter()
+        .map(|n| &n.node)
         .find(|n| [n.label(), n.value()].contains(&Some("status under test")))
         .expect("status is rendered");
     assert!(status.bounds().unwrap().y1 <= 580.0);
+    assert_eq!(status.live(), Some(egui::accesskit::Live::Polite));
+}
+
+#[test]
+fn a_confirmation_opens_with_the_safe_choice_focused() {
+    let mut app = app();
+    app.pending_confirm = PendingConfirm::DeletePreset;
+    let nodes = accessible_nodes(&mut app, 820.0);
+    let cancel = Some(app.s().cancel);
+    let is_focused = |n: &&AccessNode| n.focused && n.node.label() == cancel;
+    assert_eq!(nodes.iter().filter(is_focused).count(), 1);
 }
 
 #[test]
@@ -283,6 +305,7 @@ fn every_button_has_a_name_a_screen_reader_can_say() {
 
         let buttons: Vec<Option<String>> = accessible_nodes(&mut app, 4000.0)
             .iter()
+            .map(|n| &n.node)
             .filter(|node| node.role() == egui::accesskit::Role::Button)
             .map(|node| node.label().map(str::to_string))
             .collect();

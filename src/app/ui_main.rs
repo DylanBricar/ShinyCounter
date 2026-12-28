@@ -1,7 +1,7 @@
 use super::helpers::short_str;
 use super::state::ShinyApp;
-use crate::theme::{BAD, GOOD, TEXT, TEXT_DIM};
-use eframe::egui;
+use crate::theme::{announce_changes, BAD, GOOD, TEXT, TEXT_DIM};
+use eframe::egui::{self, accesskit::Live};
 use shiny_counter::capture::SourceInfo;
 use shiny_counter::types::CaptureSource;
 
@@ -107,13 +107,15 @@ impl ShinyApp {
     fn render_status_bar(&self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         if let Some(notice) = self.storage_notice() {
-            ui.colored_label(BAD, notice);
+            let label = ui.colored_label(BAD, notice);
+            announce_changes(&label, Live::Assertive);
         }
         ui.horizontal_wrapped(|ui| {
             let dot = if self.running { GOOD } else { TEXT_DIM };
             let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
             ui.painter().circle_filled(rect.center(), 4.0, dot);
-            ui.label(egui::RichText::new(&self.status).color(TEXT_DIM).italics());
+            let label = ui.label(egui::RichText::new(&self.status).color(TEXT_DIM).italics());
+            announce_changes(&label, Live::Polite);
         });
     }
 }

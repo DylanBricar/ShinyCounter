@@ -47,7 +47,12 @@ impl ShinyApp {
             modal_text(ui, message);
             modal_actions(ui, |ui| {
                 confirmed = colored_button(ui, action, BAD).clicked();
-                cancelled = ghost_button(ui, s.cancel).clicked();
+                let cancel = ghost_button(ui, s.cancel);
+                // Enter must not delete anything by reflex.
+                if ui.memory(|m| m.focused()).is_none() {
+                    cancel.request_focus();
+                }
+                cancelled = cancel.clicked();
             });
         });
         if confirmed {

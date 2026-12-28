@@ -88,6 +88,13 @@ pub fn name_widget(response: &egui::Response, kind: egui::Role, name: &str) {
     response.widget_info(|| egui::WidgetInfo::labeled(kind, enabled, name));
 }
 
+/// Have screen readers read this text again when it changes.
+pub fn announce_changes(response: &egui::Response, urgency: egui::accesskit::Live) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_live(urgency));
+}
+
 /// Our buttons set their own stroke, which hides egui's focus styling.
 fn finish_button(ui: &egui::Ui, response: egui::Response) -> egui::Response {
     if response.has_focus() {
