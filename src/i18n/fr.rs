@@ -167,4 +167,5 @@ pub(super) const FR: Strings = Strings {
     open_failed: "Ouverture impossible",
     to_place: "à placer",
     show: "Afficher",
+    picks_applied: "Pipettes placées :",
 };

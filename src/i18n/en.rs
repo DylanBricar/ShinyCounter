@@ -167,4 +167,5 @@ pub(super) const EN: Strings = Strings {
     open_failed: "Could not open",
     to_place: "to place",
     show: "Show",
+    picks_applied: "Pickers placed:",
 };
