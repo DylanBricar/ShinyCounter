@@ -1,5 +1,8 @@
 # Shiny Counter - reprise du projet
 
+Note du 28 décembre 2026 : ce document décrit l'état d'octobre. Pour l'état actuel,
+lire `AGENTS.md`, `docs/agents/` et l'historique Git.
+
 État de reprise préparé le 27 octobre 2026 à partir du code, du README et de
 l'historique Git. Version applicative conservée : 0.1.12.
 

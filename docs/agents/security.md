@@ -8,7 +8,8 @@
   `DylanBricar/ShinyCounter`; accepts only asset URLs under this repository's
   `releases/download/` prefix, sizes from 1 byte to 256 MiB, and a release
   SHA-256 digest that must match the downloaded bytes before the file is
-  exposed. Asset file names are sanitized. TLS uses `rustls`.
+  exposed. Asset file names are sanitized. Requests are HTTPS only (`rustls`), and
+  only release pages of this repository can be opened.
 - `webbrowser` is built with its `hardened` feature.
 - No secrets are needed or stored; the config file holds presets and history.
 - Run `cargo audit` on dependency changes. Three maintenance warnings

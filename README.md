@@ -19,7 +19,7 @@ Pokémon en stream - on enchaîne **des centaines, parfois des milliers de soft
 resets**. Tenir le compte à la main est pénible et la lecture OCR de l'écran
 est fragile.
 
-Shiny Counter **lit la couleur de pixels précis de ton écran** (3 à 8 pipettes
+Shiny Counter **lit la couleur de pixels précis de ton écran** (1 à 8 pipettes
 configurables) et incrémente automatiquement un compteur dès que **toutes les
 pipettes matchent simultanément** la "signature" d'une rencontre Pokémon.
 Une machine d'état évite que le compteur s'emballe tant que l'image reste à
@@ -29,7 +29,7 @@ de nouveau.
 
 ### Fonctionnalités
 
-- **3 à 8 pipettes** posées visuellement sur un screenshot, ou aux coordonnées
+- **1 à 8 pipettes** posées visuellement sur un screenshot, ou aux coordonnées
 - **Tolérance RVB** réglable (+/-0 à +/-128) pour s'adapter aux compressions de stream
 - **Compteur** avec +1 / -1 / réinitialisation et réarmement manuel
 - **Préréglages** par jeu / Pokémon avec couleur d'accent personnalisable
@@ -39,9 +39,12 @@ de nouveau.
 - **Journal de notes** paginé, suppression et restauration de compteur
 - **Overlay HTTP** pour OBS : ajoute `http://127.0.0.1:7878/` en Browser
   Source pour afficher le compteur sur la diffusion
-- **Français / Anglais** auto-détecté, modifiable en direct
+- **Français / Anglais**, modifiable en direct dans les paramètres
 - **Couleur d'accent** détectée automatiquement (couleur Windows / macOS)
-- **Sauvegarde automatique** atomique de la configuration
+- **Sauvegarde automatique** atomique, avec reprise de la dernière copie saine si
+  le fichier est abîmé
+- **Plusieurs zones** par préréglage, chacune avec ses pipettes et son compteur
+- **Sortie fichier** : le compteur dans un fichier texte, pour une source Texte OBS
 
 ### Installation
 
@@ -81,8 +84,8 @@ sudo apt install libxkbcommon-dev libgtk-3-dev libxcb1-dev libx11-dev \
 
 1. Lance Shiny Counter. Choisis la **Source** (ton moniteur, ou la fenêtre du
    jeu / de l'émulateur).
-2. Clique **Choisir à l'écran** : l'app capture la source et te demande de
-   cliquer 3 fois sur le screenshot pour placer les pipettes. Chaque clic
+2. Clique **Choisir à l'écran** : l'app capture la source et te laisse cliquer
+   sur le screenshot pour placer chaque pipette (3 par défaut). Chaque clic
    échantillonne la couleur du pixel cible.
 3. Clique **Valider** : les pipettes sont posées, leurs couleurs cibles
    enregistrées dans le préréglage actif.
@@ -90,12 +93,12 @@ sudo apt install libxkbcommon-dev libgtk-3-dev libxcb1-dev libx11-dev \
    **Tolérance +/-RVB** (défaut 20).
 5. Clique **Démarrer la surveillance**. Le compteur s'incrémente dès qu'une
    rencontre est détectée.
-6. Pour OBS : active **serveur HTTP** dans la section Overlay et ajoute
+6. Pour OBS : active le **Serveur HTTP** et ajoute
    `http://127.0.0.1:7878/` comme Browser Source.
 
 ### Où sont stockées les données
 
-Une configuration JSON unique, écrite de manière atomique :
+Une configuration JSON, écrite de manière atomique :
 
 | OS      | Emplacement                                                          |
 | ------- | -------------------------------------------------------------------- |
@@ -104,8 +107,23 @@ Une configuration JSON unique, écrite de manière atomique :
 | Linux   | `$XDG_CONFIG_HOME/ShinyCounter/config.json` (ou `~/.config/...`)     |
 
 Le fichier contient tes préréglages, l'historique des sessions et le journal.
-Aucune autre donnée n'est créée. Tu peux le sauvegarder, le déplacer entre
-machines, ou le supprimer pour repartir à zéro.
+Tu peux le sauvegarder, le déplacer entre machines, ou le supprimer (application
+fermée) pour repartir à zéro.
+
+À côté, l'application garde `config.previous.json` (copie du dernier démarrage
+réussi, reprise si le fichier principal est abîmé), `instance.lock` (une seule
+fenêtre à la fois) et, en cas de fichier abîmé, sa copie
+`config.json.invalid-<date>.bak`. La sortie fichier écrit seulement là où tu
+l'as choisi.
+
+### Réseau et autorisations
+
+Au démarrage, l'application demande à GitHub s'il existe une version plus
+récente ; un téléchargement ne part que si tu le demandes ou si tu as coché
+l'option. Rien d'autre n'est envoyé, il n'y a ni compte ni statistiques, et
+l'overlay n'est joignable que depuis ton ordinateur. Sur macOS, autorise Shiny
+Counter dans Réglages Système > Confidentialité et sécurité > Enregistrement de
+l'écran, sinon les pipettes ne voient pas les autres fenêtres.
 
 ---
 
@@ -117,7 +135,7 @@ When hunting a shiny Pokémon - on Switch, GBA, an emulator, anything you
 stream - you run **hundreds, sometimes thousands of soft resets**. Counting
 manually is painful, and OCR on the screen is brittle.
 
-Shiny Counter **reads the colour of a few pixels on your screen** (3 to 8
+Shiny Counter **reads the colour of a few pixels on your screen** (1 to 8
 configurable pickers) and bumps an encounter counter every time **all pickers
 match** the configured signature simultaneously. A small state machine keeps
 the counter sane: it can only fire again once **every picker has read a
@@ -125,7 +143,7 @@ different colour** (i.e. the encounter screen has gone away).
 
 ### Features
 
-- 3 to 8 pickers, placed visually on a screenshot or by raw coordinates
+- 1 to 8 pickers, placed visually on a screenshot or by raw coordinates
 - RGB tolerance (+/-0 to +/-128) to handle stream compression artifacts
 - Counter with +1 / -1 / reset and manual rearm
 - Per-game / per-Pokémon presets with a custom accent colour
@@ -138,7 +156,9 @@ different colour** (i.e. the encounter screen has gone away).
   `http://127.0.0.1:7878/` into a Browser Source to display the count
 - French / English UI, picked from settings
 - Accent colour auto-detected from your OS (Windows / macOS)
-- Atomic JSON config save
+- Atomic JSON config save, restored from the last good copy if damaged
+- Several **zones** per preset, each with its own pickers and counter
+- **File output**: the count in a text file, for an OBS Text source
 
 ### Install
 
@@ -164,20 +184,20 @@ sudo apt install libxkbcommon-dev libgtk-3-dev libxcb1-dev libx11-dev \
 ### How to use
 
 1. Launch Shiny Counter. Pick a **Source** (your monitor, or the game window).
-2. Click **Pick on screen**: the app captures the source, then asks you to
-   click 3 spots on the screenshot. Each click samples the colour of that
+2. Click **Pick on screen**: the app captures the source, then lets you
+   click the screenshot to place each picker (3 by default). Each click samples the colour of that
    pixel.
 3. Click **Apply**: the pickers are stored on the active preset.
 4. Tune the **Interval** (sampling cadence, default 100 ms) and **Tolerance
    +/-RGB** (default 20).
 5. Click **Start watching**. The counter bumps whenever an encounter is
    detected.
-6. For OBS: enable the **HTTP server** in the Overlay section, then add
+6. For OBS: enable the **HTTP Server**, then add
    `http://127.0.0.1:7878/` as a Browser Source.
 
 ### Where data lives
 
-A single JSON config file, written atomically:
+A JSON config file, written atomically:
 
 | OS      | Path                                                                  |
 | ------- | --------------------------------------------------------------------- |
@@ -185,8 +205,21 @@ A single JSON config file, written atomically:
 | macOS   | `~/Library/Application Support/ShinyCounter/config.json`              |
 | Linux   | `$XDG_CONFIG_HOME/ShinyCounter/config.json` (or `~/.config/...`)      |
 
-Holds your presets, session history and journal. No other state is written.
-Copy it between machines, back it up, or delete it to start fresh.
+Holds your presets, session history and journal. Copy it between machines, back
+it up, or delete it (with the app closed) to start fresh.
+
+Next to it, the app keeps `config.previous.json` (copy of the last successful
+launch, restored if the main file is damaged), `instance.lock` (one window at a
+time) and, for a damaged file, its copy `config.json.invalid-<date>.bak`. File
+output only writes where you chose.
+
+### Network and permissions
+
+At launch the app asks GitHub whether a newer version exists; a download only
+starts if you ask for it or ticked the option. Nothing else is sent, there is no
+account or analytics, and the overlay is reachable only from your computer. On
+macOS, allow Shiny Counter in System Settings > Privacy & Security > Screen
+Recording, otherwise the pickers cannot see other windows.
 
 ---
 
@@ -198,13 +231,13 @@ Copy it between machines, back it up, or delete it to start fresh.
 - **Background HTTP** keeps immediate endpoints responsive while bounded
   long-poll handlers wait for counter changes; all server threads are stopped
   cleanly on shutdown.
-- History caps: 500 sessions per preset, 10 000 hits per session, 500 entries
+- History caps, applied at launch: 500 sessions per zone, 10 000 hits per session, 500 entries
   in the journal - older entries are dropped automatically.
 - Counter, capture-worker synchronization, update integrity, storage and HTTP
   behavior are covered by unit and integration tests (`cargo test`).
-- CI runs formatting, strict Clippy, the full test suite, a 30% line-coverage
-  floor and a RustSec audit on Linux, Windows and macOS for every PR and every
-  push to `main`; the advisory check also runs weekly.
+- CI runs strict Clippy and the full test suite on Linux, Windows and macOS, plus
+  formatting, a 30% line-coverage floor and a RustSec audit on Linux, for every
+  PR, every push to `main` and weekly.
 - Release builds use `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`
   and `panic = "abort"` for the smallest, fastest binary.
 

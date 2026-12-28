@@ -1,24 +1,22 @@
 # Known debt
 
-## Authored files above 400 lines
-
-| Lines | File |
-| ---: | --- |
-| 980 | `src/app/state.rs` |
-| 922 | `src/capture_worker.rs` |
-| 687 | `src/update.rs` (about a third is tests) |
-| 674 | `src/server.rs` (includes inline overlay HTML and tests) |
-| 519 | `src/i18n.rs` (string tables) |
-| 471 | `src/app/ui_counter.rs` |
-| 455 | `src/app/ui_dialogs.rs` |
-| 412 | `src/types.rs` |
-
-Moving inline `#[cfg(test)]` modules to sibling files and the overlay HTML to an
-`include_str!` asset would bring several of these under the limit.
+No authored file exceeds 400 lines.
 
 ## Test gaps
 
-- `app/ui_*.rs` screens, `capture.rs`, `theme.rs` and `os_accent.rs` have no
-  automated tests; the CI coverage floor is only 30 % of lines.
-- Manual qualification of the eframe 0.37 UI, real capture and the OBS overlay
-  on each platform is still pending.
+- `app/tests.rs` drives the window state and its accessibility tree without a
+  screen. Real capture, file dialogs, the OBS overlay in OBS, and the eframe 0.38
+  window on Windows and Linux are not covered: check them by hand before a
+  release.
+- Cropped capture on Retina displays is covered by coordinate tests and a size
+  check that falls back to the full frame, not by a real screenshot comparison.
+- The CI coverage floor is only 30 % of lines.
+
+## Product limits
+
+- Dark theme only.
+- After a restart a window source is found again by its title: two windows with
+  the same title can be confused.
+- History older than the caps in `types.rs` is dropped when the app starts.
+- macOS gives no error when Screen Recording is refused: the pickers then see
+  only the wallpaper.
